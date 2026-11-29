@@ -1,9 +1,13 @@
 #!/bin/bash
 
+MENU_HINT=""
+
 MenuSel () {
 	local -n _ms_ref="$1" ; local question="$2" ; local user_choice ; shift 2 ; local options=("$@")
+	local hint="$MENU_HINT" ; MENU_HINT=""
 	while true; do
 		echo -e "\n=== $question ==="
+		if [[ -n "$hint" ]]; then echo -e "$hint" ; fi
 		for i in "${!options[@]}"; do echo "$((i+1))) ${options[$i]}" ; done
 		read -rp "Choice: " user_choice
 		if [[ "$user_choice" =~ ^[0-9]+$ ]] && [[ "$user_choice" -le "${#options[@]}" ]] && [[ "$user_choice" -gt 0 ]]; then _ms_ref="${options[$((user_choice-1))]}" ; echo "Selected: $_ms_ref" ; break ; else echo "Invalid choice, please try again." ; fi
@@ -11,17 +15,19 @@ MenuSel () {
 }
 TextPromptSel () {
 	local -n _tp_ref="$1" ; local prompt_msg="$2" ; local default_val="${3:-}" ; local input_val
+	local hint="$MENU_HINT" ; MENU_HINT=""
+	if [[ -n "$hint" ]]; then echo -e "\n$hint" ; fi
 	while true; do
 		read -rp "$prompt_msg: " input_val
 		if [[ -z "$input_val" ]]; then
 			if [[ -n "$default_val" ]]; then input_val="$default_val" ; else echo "Input cannot be empty." ; continue ; fi
 		fi
-		YesNoSel "Confirm << $input_val >> is correct?"
-		if [[ "$CC" -eq 1 ]]; then _tp_ref="$input_val" ; break ; else echo "Let's try again..." ; fi
+		_tp_ref="$input_val" ; echo "Selected: $_tp_ref" ; break
 	done
 }
 YesNoSel () {
-	local choice
+	local choice hint="$MENU_HINT" ; MENU_HINT=""
+	if [[ -n "$hint" ]]; then echo -e "\n$hint" ; fi
 	while true; do
 		read -rp "$1 [yes/no]: " choice
 		if [[ "${choice,,}" =~ ^(y|yes)$ ]]; then CC=1 ; break ; elif [[ "${choice,,}" =~ ^(n|no)$ ]]; then CC=0 ; break ; else echo "Please answer 'yes' (y) or 'no' (n)." ; fi
@@ -34,7 +40,8 @@ ArchRepoSetup () {
 	sed -i '/\[universe\]/,/^[[:space:]]*$/d' "$target_conf"
 	printf '\n[universe]\nServer = https://universe.artixlinux.org/$arch\nServer = https://mirror1.artixlinux.org/universe/$arch\nServer = https://mirror.pascalpuffke.de/artix-universe/$arch\nServer = https://artixlinux.qontinuum.space/artixlinux/universe/os/$arch\nServer = https://mirror1.cl.netactuate.com/artix/universe/$arch\nServer = https://ftp.crifo.org/artix-universe/$arch\n' >> "$target_conf"
 	if [[ ! -f /etc/pacman.d/mirrorlist-arch ]]; then pacman -Sy --noconfirm artix-keyring archlinux-keyring artix-archlinux-support ; fi
-	if ! grep -q 'mirrorlist-arch' "$target_conf"; then printf '\n# Arch\n[extra]\nInclude = /etc/pacman.d/mirrorlist-arch\n\n[multilib]\nInclude = /etc/pacman.d/mirrorlist-arch\n' >> "$target_conf" ; fi
+	if ! grep -q '^\[extra\]' "$target_conf"; then printf '\n# Arch\n[extra]\nInclude = /etc/pacman.d/mirrorlist-arch\n' >> "$target_conf" ; fi
+	if ! grep -q '^\[multilib\]' "$target_conf"; then printf '\n[multilib]\nInclude = /etc/pacman.d/mirrorlist-arch\n' >> "$target_conf" ; fi
 	pacman-key --populate artix archlinux
 }
 DistroDetection () {
@@ -309,7 +316,7 @@ DRIVEsel () {
 		if [[ ${#part_devs[@]} -gt 0 ]]; then
 			sec_options=( "Format and mount a drive (Wipe data)" "Mount a single existing partition (Keep data)" "Mount ALL existing partitions (Keep data)" "Skip secondary drive(s)" )
 		else
-			echo -e "\n[i] No mountable data partitions found on secondary drive(s)."
+			MENU_HINT="No mountable data partitions found on secondary drive(s)."
 			sec_options=( "Format and mount a drive (Wipe data)" "Skip secondary drive(s)" )
 		fi
 		MenuSel "sec_mode" "Secondary drive(s) detected: select action" "${sec_options[@]}"
@@ -347,7 +354,7 @@ LVMsel () {
 		lvm_prompt="Do you want to use LVM on LUKS? (Single encrypted container with logical volumes for root & swap)"
 	fi
 	if [[ "${FS:-}" == "btrfs" ]]; then
-		echo -e "\n[i] Note: Btrfs already supports subvolumes; LVM is optional (mainly useful for a block-level swap volume without resume_offset)."
+		MENU_HINT="Btrfs already supports subvolumes; LVM is optional (mainly useful for a block-level swap volume without resume_offset)."
 	fi
 	YesNoSel "$lvm_prompt"
 	if [[ "$CC" -eq 1 ]]; then LVM=1 ; echo "LVM: Enabled"
@@ -401,19 +408,19 @@ AutoPowerSwap () {
 		else SWAP="partition" ; fi
 		local d_note="manual only (no RTC wakealarm)"
 		if (( HIB_DELAY > 0 )); then d_note="suspend-then-hibernate after ${HIB_DELAY}min on battery" ; fi
-		echo -e "\n[i] Auto Power/Swap (Laptop): Hibernation ENABLED (${SWAP}, ${SWAP_DIM} GiB) + Zram (${ZRAM_DIM} GiB) | ${d_note}."
+		echo -e "\nAuto Power/Swap (Laptop): Hibernation ENABLED (${SWAP}, ${SWAP_DIM} GiB) + Zram (${ZRAM_DIM} GiB) | ${d_note}."
 	else
 		HIB=0 ; HIB_DELAY=0 ; SWAP="zram" ; SWAP_DIM=0 ; ZRAM=1 ; ZRAM_DIM="$_SWAP_ZRAM_GB"
 		if [[ "${IS_LAPTOP:-0}" -eq 1 ]]; then
 			if [[ "${LOCKDOWN_ACTIVE:-0}" -eq 1 ]]; then
-				echo -e "\n[!] Auto Power/Swap: Secure Boot / Kernel Lockdown blocks hibernation -> falling back to Zram (${ZRAM_DIM} GiB)."
+				echo -e "\nAuto Power/Swap: Secure Boot / Kernel Lockdown blocks hibernation -> falling back to Zram (${ZRAM_DIM} GiB)."
 			elif [[ "${CAN_HIBERNATE:-0}" -eq 0 ]]; then
-				echo -e "\n[!] Auto Power/Swap: Firmware does not expose disk/S4 hibernation -> falling back to Zram (${ZRAM_DIM} GiB)."
+				echo -e "\nAuto Power/Swap: Firmware does not expose disk/S4 hibernation -> falling back to Zram (${ZRAM_DIM} GiB)."
 			else
-				echo -e "\n[!] Auto Power/Swap: Drive $DRIVE too small for ${_SWAP_AUTO_GB} GiB hibernation swap -> falling back to Zram (${ZRAM_DIM} GiB)."
+				echo -e "\nAuto Power/Swap: Drive $DRIVE too small for ${_SWAP_AUTO_GB} GiB hibernation swap -> falling back to Zram (${ZRAM_DIM} GiB)."
 			fi
 		else
-			echo -e "\n[i] Auto Power/Swap (Desktop): Hibernation disabled -> Zram (${ZRAM_DIM} GiB) enabled."
+			echo -e "\nAuto Power/Swap (Desktop): Hibernation disabled -> Zram (${ZRAM_DIM} GiB) enabled."
 		fi
 	fi
 }
@@ -426,9 +433,9 @@ HIBERNATIONsel () {
 	if [[ "${LOCKDOWN_ACTIVE:-0}" -eq 1 ]]; then hib_stat="Blocked by Lockdown"
 	elif [[ "${HOST_CAN_HIBERNATE:-0}" -eq 0 ]]; then hib_stat="Not exposed by host" ; fi
 	if [[ "${HOST_HAS_RTC_WAKE:-0}" -eq 0 ]]; then rtc_stat="No" ; fi
-	echo -e "\n[i] Host Power Capabilities | Sleep: ${SYS_MEM_SLEEP:-N/A} | Hibernate: ${hib_stat} | RTC Wake: ${rtc_stat}"
+	MENU_HINT="Host Power Capabilities | Sleep: ${SYS_MEM_SLEEP:-N/A} | Hibernate: ${hib_stat} | RTC Wake: ${rtc_stat}"
 	if [[ "${INSTALL_MODE:-host}" == "host" && "${LOCKDOWN_ACTIVE:-0}" -eq 1 ]]; then
-		echo "[!] Warning: Secure Boot / Kernel Lockdown is active on this machine and will prevent hibernation unless disabled."
+		MENU_HINT+="\nWarning: Secure Boot / Kernel Lockdown is active on this machine and will prevent hibernation unless disabled."
 	fi
 
 	local hib_choice=""
@@ -443,7 +450,7 @@ HIBERNATIONsel () {
 			HIB=1
 			SWAP_DIM="$_SWAP_AUTO_GB"
 			if (( SWAP_DIM > _SWAP_MAX_GB )); then
-				echo "[!] Auto swap (${SWAP_DIM} GiB) exceeds safe disk space (max ${_SWAP_MAX_GB} GiB). Please choose a custom size."
+				MENU_HINT="Auto swap (${SWAP_DIM} GiB) exceeds safe disk space (max ${_SWAP_MAX_GB} GiB). Please choose a custom size."
 				SWAPSIZEsel "SWAP_DIM" "$_SWAP_MAX_GB" "$_SWAP_MAX_GB" "Swap"
 			fi
 			;;
@@ -493,7 +500,7 @@ SWAPsel () {
 			esac
 		elif [[ "${CRYPT:-0}" -eq 1 ]]; then
 			SWAP="swapfile"
-			echo -e "\n[i] LUKS + Hibernation without LVM: automatically selecting Swapfile (${SWAP_DIM} GiB inside cryptroot${fs_note} - single passphrase, no keyfile in /boot)."
+			MENU_HINT="LUKS + Hibernation without LVM: automatically selecting Swapfile (${SWAP_DIM} GiB inside cryptroot${fs_note} - single passphrase, no keyfile in /boot)."
 		else
 			MenuSel "swap_choice" "Swap Type for Hibernation (${SWAP_DIM} GiB | Unencrypted)" \
 				"Swap Partition (Recommended without LUKS - simplest, no resume_offset)" \
@@ -586,27 +593,27 @@ ValidateStorage () {
 	if [[ "${HIB:-0}" -eq 0 ]]; then HIB_DELAY=0 ; fi
 	if [[ -z "${SWAP:-}" ]]; then SWAPsel ; return 0 ; fi
 	if [[ "$SWAP" != "none" && "$SWAP" != "zram" ]] && (( SWAP_DIM > _SWAP_MAX_GB )); then
-		echo -e "\n[!] Current swap size (${SWAP_DIM} GiB) exceeds safe space on $DRIVE (max ${_SWAP_MAX_GB} GiB). Reconfiguring swap..."
+		echo -e "\nCurrent swap size (${SWAP_DIM} GiB) exceeds safe space on $DRIVE (max ${_SWAP_MAX_GB} GiB). Reconfiguring swap..."
 		if [[ "${HIB:-0}" -eq 1 ]]; then HIBERNATIONsel ; fi
 		SWAPsel
 		return 0
 	fi
 	if [[ "${HIB:-0}" -eq 1 && ( "$SWAP" == "none" || "$SWAP" == "zram" ) ]]; then
-		echo -e "\n[i] Hibernation requires disk-backed swap. Selecting swap type..."
+		echo -e "\nHibernation requires disk-backed swap. Selecting swap type..."
 		SWAPsel
 		return 0
 	fi
 	if [[ "${LVM:-0}" -eq 1 && "$SWAP" == "partition" ]]; then
 		SWAP="lvm"
-		echo -e "\n[i] LVM enabled: switched swap from raw partition to LVM Logical Volume (vg0/swap)."
+		echo -e "\nLVM enabled: switched swap from raw partition to LVM Logical Volume (vg0/swap)."
 	elif [[ "${LVM:-0}" -eq 0 && "$SWAP" == "lvm" ]]; then
-		echo -e "\n[i] LVM disabled: re-selecting swap type..."
+		echo -e "\nLVM disabled: re-selecting swap type..."
 		SWAPsel
 		return 0
 	fi
 	if [[ "${CRYPT:-0}" -eq 1 && "${LVM:-0}" -eq 0 && "${HIB:-0}" -eq 1 && "$SWAP" == "partition" ]]; then
 		SWAP="swapfile"
-		echo -e "\n[i] LUKS + Hibernation without LVM: switched swap to Swapfile inside cryptroot (single passphrase, no keyfile in /boot)."
+		echo -e "\nLUKS + Hibernation without LVM: switched swap to Swapfile inside cryptroot (single passphrase, no keyfile in /boot)."
 	fi
 	if [[ "$SWAP" == "zram" ]]; then
 		SWAP_DIM=0 ; ZRAM=1
@@ -646,8 +653,8 @@ TIMEZONEsel () {
 }
 _LocaleHelpPicker () {
 	local -n _lp_ref="$1" ; local kind="$2" ; local query="" pick="" src_file=""
-	echo -e "\n[i] Locale = regional formats (date, time, currency, decimal separator)."
-	echo "[i] Language = interface and system message text (e.g. Italian locale + British English UI)."
+	echo -e "\nLocale = regional formats (date, time, currency, decimal separator)."
+	echo "Language = interface and system message text (e.g. Italian locale + British English UI)."
 	if [[ -f /etc/locale.gen ]]; then src_file="/etc/locale.gen"
 	elif [[ -f /etc/default/libc-locales ]]; then src_file="/etc/default/libc-locales" ; fi
 	local all_locs=()
@@ -702,7 +709,7 @@ LOGINsel () {
 BOOTLOADERsel () {
 	if [[ "$FW" -eq 0 ]]; then BL="grub" ; echo "BIOS mode: GRUB selected automatically" ; return 0 ; fi
 	if [[ "${INSTALL_MODE:-host}" == "personalize" ]]; then
-		echo -e "\n[i] Portable note: 'efistub' writes directly to this motherboard's NVRAM (not portable to other PCs). Use grub, refind, limine or uki for portable disks."
+		MENU_HINT="'efistub' writes directly to this motherboard's NVRAM (not portable to other PCs). Use grub, refind, limine or uki for portable disks."
 	fi
 	local bl_options=( "refind" "grub" "efistub" "limine" )
 	if [[ "${OS,,}" == "arch" ]]; then bl_options+=( "systemd-boot" "uki" ) ; fi
