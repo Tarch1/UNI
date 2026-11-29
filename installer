@@ -1008,24 +1008,24 @@ InstallationSetup () {
 	ARCHREPO="" ; VOIDINSTALL="" ; LIBRARY=""
 
 	echo "Synchronizing system clock..." ; local t_ok=0
-	if command -v timedatectl &>/dev/null && timedatectl status &>/dev/null; then
-		if timedatectl set-ntp true &>/dev/null; then
+	if command -v timedatectl &>/dev/null && timeout 5 timedatectl status &>/dev/null; then
+		if timeout 5 timedatectl set-ntp true &>/dev/null; then
 			for _ in {1..5}; do
 				if [[ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null || true)" == "yes" ]]; then t_ok=1 ; break ; fi
 				sleep 1
 			done
 		fi
-	elif command -v chronyc &>/dev/null && chronyc tracking &>/dev/null; then
-		chronyc -a online &>/dev/null || true
-		chronyc -a 'burst 4/4' &>/dev/null || true
+	elif command -v chronyc &>/dev/null && timeout 5 chronyc tracking &>/dev/null; then
+		timeout 5 chronyc -a online &>/dev/null || true
+		timeout 5 chronyc -a 'burst 4/4' &>/dev/null || true
 		sleep 2
-		if chronyc -a makestep &>/dev/null && chronyc -n sources 2>/dev/null | grep -q '^\^\*'; then t_ok=1 ; fi
-	elif command -v chronyd &>/dev/null && chronyd -q "pool pool.ntp.org iburst" &>/dev/null; then t_ok=1
-	elif command -v ntpd &>/dev/null && ntpd -qg &>/dev/null; then t_ok=1
-	elif command -v ntpdate &>/dev/null && ntpdate pool.ntp.org &>/dev/null; then t_ok=1 ; fi
+		if timeout 5 chronyc -a makestep &>/dev/null && timeout 5 chronyc -n sources 2>/dev/null | grep -q '^\^\*'; then t_ok=1 ; fi
+	elif command -v chronyd &>/dev/null && timeout -k 2 8 chronyd -q "pool pool.ntp.org iburst" &>/dev/null; then t_ok=1
+	elif command -v ntpd &>/dev/null && timeout -k 2 8 ntpd -qg &>/dev/null; then t_ok=1
+	elif command -v ntpdate &>/dev/null && timeout -k 2 8 ntpdate pool.ntp.org &>/dev/null; then t_ok=1 ; fi
 	local http_date="" http_ep="" now_ep="" diff_s=0
-	http_date=$(curl -fsI --max-time 5 http://1.1.1.1 2>/dev/null | awk -F': ' 'tolower($1)=="date"{gsub(/\r/,"",$2); print $2; exit}' || true)
-	if [[ -z "$http_date" ]]; then http_date=$(curl -fsI --max-time 5 http://clients3.google.com/generate_204 2>/dev/null | awk -F': ' 'tolower($1)=="date"{gsub(/\r/,"",$2); print $2; exit}' || true) ; fi
+	http_date=$(curl -fsI --connect-timeout 3 --max-time 5 http://1.1.1.1 2>/dev/null | awk -F': ' 'tolower($1)=="date"{gsub(/\r/,"",$2); print $2; exit}' || true)
+	if [[ -z "$http_date" ]]; then http_date=$(curl -fsI --connect-timeout 3 --max-time 5 http://clients3.google.com/generate_204 2>/dev/null | awk -F': ' 'tolower($1)=="date"{gsub(/\r/,"",$2); print $2; exit}' || true) ; fi
 	if [[ -n "$http_date" ]]; then
 		http_ep=$(date -u -d "$http_date" +%s 2>/dev/null || true)
 		now_ep=$(date -u +%s)
@@ -1052,19 +1052,9 @@ InstallationSetup () {
 	elif [[ "$os_l" == "void" ]]; then VOIDINSTALLsel ; LIBRARYsel ; INIT="Runit"
 	else INIT="systemd" ; fi
 
-	if [[ "$INSTALL_MODE" == "host" ]]; then
-		CPUsel ; GPUsel
-	else
-		VMMODEsel ; FORMFACTORsel ; CPUsel manual ; GPUsel manual
-	fi
-
+	if [[ "$INSTALL_MODE" == "host" ]]; then CPUsel ; GPUsel ; else VMMODEsel ; FORMFACTORsel ; CPUsel manual ; GPUsel manual ; fi
 	KERNELsel ; IRFsel ; BOOTLOADERsel ; DRIVEsel ; FILESYSTEMsel ; LUKSsel ; LVMsel
-
-	if [[ "$INSTALL_MODE" == "host" ]]; then
-		AutoPowerSwap
-	else
-		HIBERNATIONsel ; SWAPsel
-	fi
+	if [[ "$INSTALL_MODE" == "host" ]]; then AutoPowerSwap ; else HIBERNATIONsel ; SWAPsel ; fi
 
 	local Personalization=( LOCALEsel LANGUAGEsel TIMEZONEsel HOSTNAMEsel USERNAMEsel DESKTOPsel LOGINsel )
 	for s in "${Personalization[@]}"; do "$s" ; done
