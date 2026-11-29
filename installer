@@ -118,7 +118,7 @@ DiskPartition () {
 	for d in "$DRIVE"?* "$DRIVE"; do [[ -b "$d" ]] && wipefs -af "$d" 2>/dev/null || true ; done
 	udevadm settle || true
 	sgdisk -ozZ "$DRIVE"
-	if command -v partprobe &>/dev/null; then partprobe "$DRIVE" 2>/dev/null || true ; fi
+	if command -v partprobe &>/dev/null; then timeout -k 2 5 partprobe "$DRIVE" 2>/dev/null || true ; fi
 	udevadm settle || true
 	SWAP_PART=""
 	if [[ "${LVM:-0}" -eq 0 && "$SWAP" == "partition" ]]; then
