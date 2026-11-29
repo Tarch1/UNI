@@ -32,15 +32,15 @@ unmount_drive () {
 			dm_name="$(<"/sys/block/${dm_name}/dm/name")"
 		fi
 		case "$type" in
-			lvm)					if command -v lvchange &>/dev/null; then timeout -k 2 10 lvchange -an --noudevsync "$dev" 2>/dev/null || true ; fi
-									if command -v dmsetup &>/dev/null; then timeout -k 2 10 dmsetup remove -f --noudevsync "$dm_name" 2>/dev/null || true ; fi
+			lvm)					if command -v lvchange &>/dev/null; then DM_DISABLE_UDEV=1 timeout -k 2 10 lvchange -an --noudevsync "$dev" 2>/dev/null || true ; fi
+									if command -v dmsetup &>/dev/null; then DM_DISABLE_UDEV=1 timeout -k 2 10 dmsetup remove -f --noudevsync "$dm_name" 2>/dev/null || true ; fi
 									;;
-			crypt)					if command -v cryptsetup &>/dev/null; then timeout -k 2 10 cryptsetup close "$dm_name" 2>/dev/null || true ; fi
-									if command -v dmsetup &>/dev/null; then timeout -k 2 10 dmsetup remove -f --noudevsync "$dm_name" 2>/dev/null || true ; fi
+			crypt)					if command -v cryptsetup &>/dev/null; then DM_DISABLE_UDEV=1 timeout -k 2 10 cryptsetup close "$dm_name" 2>/dev/null || true ; fi
+									if command -v dmsetup &>/dev/null; then DM_DISABLE_UDEV=1 timeout -k 2 10 dmsetup remove -f --noudevsync "$dm_name" 2>/dev/null || true ; fi
 									;;
 			raid*)					if command -v mdadm &>/dev/null; then timeout -k 2 10 mdadm --stop "$dev" 2>/dev/null || true ; fi
 									;;
-			dm|linear|multipath)	if command -v dmsetup &>/dev/null; then timeout -k 2 10 dmsetup remove -f --noudevsync "$dm_name" 2>/dev/null || true ; fi
+			dm|linear|multipath)	if command -v dmsetup &>/dev/null; then DM_DISABLE_UDEV=1 timeout -k 2 10 dmsetup remove -f --noudevsync "$dm_name" 2>/dev/null || true ; fi
 									;;
 		esac
 	done < <(lsblk -rnpo NAME,TYPE "$disk" 2>/dev/null | tac || true)
@@ -88,8 +88,8 @@ DiskPartition () {
 		if command -v fuser &>/dev/null; then timeout -k 2 5 fuser -km /mnt 2>/dev/null || true ; fi
 		timeout -k 2 10 umount -R /mnt 2>/dev/null || timeout -k 2 10 umount -R -l /mnt 2>/dev/null || true
 	fi
-	if command -v vgchange &>/dev/null; then timeout -k 2 10 vgchange -an --noudevsync 2>/dev/null || true ; fi
-	for dev in /dev/mapper/crypt*; do [[ -b "$dev" ]] || continue ; timeout -k 2 10 cryptsetup close "${dev##*/}" 2>/dev/null || timeout -k 2 10 dmsetup remove -f --noudevsync "${dev##*/}" 2>/dev/null || true ; done
+	if command -v vgchange &>/dev/null; then DM_DISABLE_UDEV=1 timeout -k 2 10 vgchange -an --noudevsync 2>/dev/null || true ; fi
+	for dev in /dev/mapper/crypt*; do [[ -b "$dev" ]] || continue ; DM_DISABLE_UDEV=1 timeout -k 2 10 cryptsetup close "${dev##*/}" 2>/dev/null || DM_DISABLE_UDEV=1 timeout -k 2 10 dmsetup remove -f --noudevsync "${dev##*/}" 2>/dev/null || true ; done
 	local live_pkgs=()
 	if ! command -v sgdisk &>/dev/null; then live_pkgs+=(gptfdisk) ; fi
 	if ! command -v parted &>/dev/null; then live_pkgs+=(parted) ; fi
@@ -111,25 +111,28 @@ DiskPartition () {
 		$PKGmanager$PKGinst "${PKGskp[@]}" "${live_pkgs[@]}" </dev/tty >/dev/tty 2>&1
 	fi
 	unmount_drive "$DRIVE"
+	if lsblk -rnpo TYPE "$DRIVE" 2>/dev/null | grep -qE '^(crypt|lvm|dm|raid)'; then
+		echo "[!] CRITICAL: $DRIVE is still held by active kernel mappings (crypt/lvm). Please reboot the Live ISO cleanly and re-run installer." >&2
+		return 1
+	fi
 	for d in "$DRIVE"?* "$DRIVE"; do [[ -b "$d" ]] && wipefs -af "$d" 2>/dev/null || true ; done
+	udevadm settle || true
 	sgdisk -ozZ "$DRIVE"
+	if command -v partprobe &>/dev/null; then partprobe "$DRIVE" 2>/dev/null || true ; fi
+	udevadm settle || true
 	SWAP_PART=""
 	if [[ "${LVM:-0}" -eq 0 && "$SWAP" == "partition" ]]; then
 		local swap_gb="${SWAP_DIM:-4}"
 		if (( swap_gb < 1 )); then swap_gb=4 ; fi
-		if [[ "$FW" -eq 0 ]]; then
-			parted -s "$DRIVE" -- mktable gpt mkpart "ESP" fat32 2MiB 514MiB mkpart "LINUX-ROOT" 514MiB -"${swap_gb}GiB" mkpart "SWAP" -"${swap_gb}GiB" 100% mkpart "BIOS" 1MiB 2MiB set 1 boot on set 3 swap on set 4 bios_grub on
-		else
-			parted -s "$DRIVE" -- mktable gpt mkpart "ESP" fat32 1MiB 513MiB mkpart "LINUX-ROOT" 513MiB -"${swap_gb}GiB" mkpart "SWAP" -"${swap_gb}GiB" 100% set 1 esp on set 3 swap on
+		if [[ "$FW" -eq 0 ]]; then parted -s "$DRIVE" -- mktable gpt mkpart "ESP" fat32 2MiB 514MiB mkpart "LINUX-ROOT" 514MiB -"${swap_gb}GiB" mkpart "SWAP" -"${swap_gb}GiB" 100% mkpart "BIOS" 1MiB 2MiB set 1 boot on set 3 swap on set 4 bios_grub on
+		else parted -s "$DRIVE" -- mktable gpt mkpart "ESP" fat32 1MiB 513MiB mkpart "LINUX-ROOT" 513MiB -"${swap_gb}GiB" mkpart "SWAP" -"${swap_gb}GiB" 100% set 1 esp on set 3 swap on
 		fi
 		SWAP_PART="$(part_path "$DRIVE" 3)"
 	else
 		local lvm_flag=()
 		if [[ "${LVM:-0}" -eq 1 && "${CRYPT:-0}" -eq 0 ]]; then lvm_flag=( set 2 lvm on ) ; fi
-		if [[ "$FW" -eq 0 ]]; then
-			parted -s "$DRIVE" -- mktable gpt mkpart "ESP" fat32 2MiB 514MiB mkpart "LINUX-ROOT" 514MiB 100% mkpart "BIOS" 1MiB 2MiB set 1 boot on set 3 bios_grub on "${lvm_flag[@]}"
-		else
-			parted -s "$DRIVE" -- mktable gpt mkpart "ESP" fat32 1MiB 513MiB mkpart "LINUX-ROOT" 513MiB 100% set 1 esp on "${lvm_flag[@]}"
+		if [[ "$FW" -eq 0 ]]; then parted -s "$DRIVE" -- mktable gpt mkpart "ESP" fat32 2MiB 514MiB mkpart "LINUX-ROOT" 514MiB 100% mkpart "BIOS" 1MiB 2MiB set 1 boot on set 3 bios_grub on "${lvm_flag[@]}"
+		else parted -s "$DRIVE" -- mktable gpt mkpart "ESP" fat32 1MiB 513MiB mkpart "LINUX-ROOT" 513MiB 100% set 1 esp on "${lvm_flag[@]}"
 		fi
 	fi
 	udevadm settle || true
@@ -137,8 +140,15 @@ DiskPartition () {
 	echo "DRIVE=$DRIVE DEVICE=$DEVICE"
 	if [[ "$ADD_SETUP" -eq 1 && "$ADD_FORMAT" -eq 1 && -n "$ADD_DRIVE" ]]; then
 		unmount_drive "$ADD_DRIVE"
+		if lsblk -rnpo TYPE "$ADD_DRIVE" 2>/dev/null | grep -qE '^(crypt|lvm|dm|raid)'; then
+			echo "[!] CRITICAL: $ADD_DRIVE is still held by active kernel mappings (crypt/lvm). Please reboot the Live ISO cleanly and re-run installer." >&2
+			return 1
+		fi
 		for d in "$ADD_DRIVE"?* "$ADD_DRIVE"; do [[ -b "$d" ]] && wipefs -af "$d" 2>/dev/null || true ; done
+		udevadm settle || true
 		sgdisk -ozZ "$ADD_DRIVE"
+		if command -v partprobe &>/dev/null; then partprobe "$ADD_DRIVE" 2>/dev/null || true ; fi
+		udevadm settle || true
 		parted -s "$ADD_DRIVE" -- mktable gpt mkpart "DATA" 1MiB 100%
 		udevadm settle || true
 		ADD_PARTS=("$(part_path "$ADD_DRIVE" 1)")
