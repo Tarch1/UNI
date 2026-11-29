@@ -81,14 +81,14 @@ SHOWerror () {
 }
 DiskPartition () {
 	if [[ -z "$DRIVE" ]]; then echo "No drive selected. Closing installation!" ; exit 1 ; fi
-	if [[ $(wc -l < /proc/swaps) -gt 1 ]]; then echo "[i] Found active Swap. Disabling..." ; swapoff -a 2>/dev/null || true ; fi
+	while read -r sw; do [[ -n "$sw" ]] && timeout 10 swapoff "$sw" 2>/dev/null || true ; done < <(awk 'NR>1 && $1 ~ /^\/mnt\// {print $1}' /proc/swaps)
 	if grep -qs '/tmp/btrpool' /proc/mounts; then umount -R /tmp/btrpool 2>/dev/null || umount -R -l /tmp/btrpool 2>/dev/null || true ; fi
 	if grep -qs '/mnt' /proc/mounts; then
 		echo "[i] Found active mount point in /mnt. Unmounting..."
 		if command -v fuser &>/dev/null; then fuser -km /mnt 2>/dev/null || true ; fi
 		umount -R /mnt 2>/dev/null || umount -R -l /mnt 2>/dev/null || true
 	fi
-	if command -v vgchange &>/dev/null; then vgchange -an 2>/dev/null || true ; fi
+	if command -v vgchange &>/dev/null; then timeout 10 vgchange -an --noudevsync 2>/dev/null || true ; fi
 	for dev in /dev/mapper/crypt*; do [[ -b "$dev" ]] && { cryptsetup close "${dev##*/}" 2>/dev/null || dmsetup remove -f "${dev##*/}" 2>/dev/null || true; } || true ; done
 	local live_pkgs=()
 	if ! command -v sgdisk &>/dev/null; then live_pkgs+=(gptfdisk) ; fi
@@ -106,7 +106,10 @@ DiskPartition () {
 			live_pkgs+=(exfatprogs)
 		fi
 	fi
-	if [[ ${#live_pkgs[@]} -gt 0 ]]; then $PKGmanager$PKGinst "${PKGskp[@]}" "${live_pkgs[@]}" ; fi
+	if [[ ${#live_pkgs[@]} -gt 0 ]]; then
+		echo "[i] Installing live tools: ${live_pkgs[*]}"
+		$PKGmanager$PKGinst "${PKGskp[@]}" "${live_pkgs[@]}" </dev/tty >/dev/tty 2>&1
+	fi
 	unmount_drive "$DRIVE"
 	for d in "$DRIVE"?* "$DRIVE"; do [[ -b "$d" ]] && wipefs -af "$d" 2>/dev/null || true ; done
 	sgdisk -ozZ "$DRIVE"
@@ -199,7 +202,6 @@ FileSystemFormat () {
 						chmod 600 /mnt/swapfile
 						mkswap -U clear /mnt/swapfile
 					fi
-					swapon /mnt/swapfile
 					UNIfstab+="/swapfile none swap defaults 0 0\n"
 					if [[ "${HIB:-0}" -eq 1 ]]; then
 						RESUME_OFFSET="$(filefrag -v /mnt/swapfile | awk -F: '$1 ~ /^[[:space:]]*0$/ {gsub(/^[[:space:]]+|\.\..*/, "", $3); print $3; exit}')"
@@ -227,7 +229,6 @@ FileSystemFormat () {
 				umount /tmp/btrpool ; rmdir /tmp/btrpool
 				if [[ "$SWAP" == "swapfile" ]]; then
 					btrfs filesystem mkswapfile --size "${SWAP_DIM}g" --uuid clear /mnt/swap/swapfile
-					swapon /mnt/swap/swapfile
 					UNIfstab+="/swap/swapfile none swap defaults 0 0\n"
 					if [[ "${HIB:-0}" -eq 1 ]]; then
 						RESUME_OFFSET="$(btrfs inspect-internal map-swapfile -r /mnt/swap/swapfile)"
@@ -236,7 +237,6 @@ FileSystemFormat () {
 				;;
 	esac
 
-	if [[ -n "$TARGET_SWAP" ]]; then swapon "$TARGET_SWAP" ; fi
 	if [[ "${HIB:-0}" -eq 1 ]]; then
 		if [[ "$SWAP" == "swapfile" ]]; then RESUME_DEV="UUID=$ROOT_FS_UUID"
 		elif [[ -n "$SWAP_UUID" ]]; then RESUME_DEV="UUID=$SWAP_UUID" ; fi
@@ -347,6 +347,16 @@ FStabGen () {
 	if [[ -f /mnt/etc/fstab ]]; then mv -f /mnt/etc/fstab /mnt/etc/old-fstab ; fi
 	if [[ "${OS,,}" == "void" ]]; then printf '%b' "$UNIfstab" > /mnt/etc/fstab
 	else "$FSTABgen" -t UUID /mnt >> /mnt/etc/fstab ; fi
+	if [[ "${OS,,}" != "void" ]]; then
+		if [[ -n "$TARGET_SWAP" && -n "$SWAP_UUID" ]] && ! grep -qs "UUID=$SWAP_UUID" /mnt/etc/fstab; then
+			printf 'UUID=%s none swap defaults 0 0\n' "$SWAP_UUID" >> /mnt/etc/fstab
+		elif [[ "$SWAP" == "swapfile" ]]; then
+			local sw_path="/swapfile" ; if [[ "$FS" == "btrfs" ]]; then sw_path="/swap/swapfile" ; fi
+			if ! grep -qs "^${sw_path}[[:space:]]" /mnt/etc/fstab; then
+				printf '%s none swap defaults 0 0\n' "$sw_path" >> /mnt/etc/fstab
+			fi
+		fi
+	fi
 	if [[ "${EPHEMERAL_SWAP:-0}" -eq 1 ]]; then
 		printf '/dev/mapper/cryptswap none swap defaults 0 0\n' >> /mnt/etc/fstab
 	fi
