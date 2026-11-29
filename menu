@@ -254,7 +254,6 @@ VMMODEsel () {
 	esac
 }
 DRIVEsel () {
-	udevadm settle || true
 	local avail_disks=() display_options=() choice_str
 	local -A p_size=() p_fstype=() p_label=() p_used=() p_valid=()
 	local tmp_mnt="/tmp/drv_probe_$$"
