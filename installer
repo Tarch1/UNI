@@ -466,7 +466,12 @@ KernelSetup () {
 						b_opts+="\ncrypttab_path: /etc/booster-crypttab"
 					fi
 					printf '%b\n' "$b_opts" > /mnt/etc/booster.yaml
-					if [[ "${OS,,}" != "void" ]]; then mkdir -p /mnt/etc/pacman.d/hooks ; printf "[Trigger]\nOperation = Install\nOperation = Upgrade\nType = Package\nTarget = linux\nTarget = linux-*\n\n[Action]\nDescription = Forcing Booster initramfs update...\nWhen = PostTransaction\nDepends = booster\nNeedsTargets\nExec = /bin/bash -c 'while read -r pkg; do for d in /usr/lib/modules/*; do if [[ -f \"\$d/pkgbase\" && \"\$(<\"\$d/pkgbase\")\" == \"\$pkg\" ]]; then kver=\"\${d##*/}\"; /usr/bin/booster build --force $b_flag --kernel-version=\"\$kver\" \"/boot/initramfs-\${pkg}.img\"; break; fi; done; done'\n" > /mnt/etc/pacman.d/hooks/95-booster-force.hook ; fi
+					if [[ "${OS,,}" != "void" ]]; then
+						mkdir -p /mnt/etc/pacman.d/hooks
+						for bh in /mnt/usr/share/libalpm/hooks/*booster*install*.hook; do if [[ -f "$bh" ]]; then ln -sf /dev/null "/mnt/etc/pacman.d/hooks/${bh##*/}" ; fi ; done
+						rm -f /mnt/boot/booster-*.img
+						printf '[Trigger]\nOperation = Install\nOperation = Upgrade\nType = Package\nTarget = linux\nTarget = linux-*\nTarget = nvidia\nTarget = nvidia-*\nTarget = booster\n\n[Action]\nDescription = Updating kernel and Booster initramfs...\nWhen = PostTransaction\nDepends = booster\nExec = /bin/bash -c '\''for d in /usr/lib/modules/*; do if [[ -f "$d/pkgbase" ]]; then pkg="$(<"$d/pkgbase")"; kver="${d##*/}"; if [[ -f "$d/vmlinuz" ]]; then cp -f "$d/vmlinuz" "/boot/vmlinuz-${pkg}"; fi; /usr/bin/booster build --force %s--kernel-version="$kver" "/boot/initramfs-${pkg}.img"; fi; done'\''\n' "${b_flag:+$b_flag }" > /mnt/etc/pacman.d/hooks/95-booster-force.hook
+					fi
 					CR /bin/bash -c "booster build --force $b_flag --kernel-version=$kver /boot/initramfs-${KERNEL}.img"
 					;;
 		*)          local HOOKS=(base udev autodetect keyboard keymap modconf block)
@@ -525,6 +530,10 @@ ServiceSetup () {
 	printf 'context.properties = { default.clock.rate = 48000, default.clock.quantum = 1024, default.clock.min-quantum = 32, default.clock.max-quantum = 2048 }\n' > /mnt/etc/pipewire/pipewire.conf.d/99-input-denoise.conf
 	if [[ -f /mnt/etc/bluetooth/main.conf ]]; then sed -i 's/#AutoEnable=false/AutoEnable=true/g' /mnt/etc/bluetooth/main.conf ; fi
 	if [[ "$init_sys" == "systemd" ]]; then CR systemctl --global enable pipewire.socket pipewire-pulse.socket wireplumber.service ; fi
+	if [[ "$IS_LAPTOP" -eq 1 && ! ( "$os_l" == "arch" && "$DE" =~ ^(KDE|GNOME|COSMIC)$ ) ]]; then
+		mkdir -p /mnt/etc/tlp.d
+		printf 'RUNTIME_PM_ON_AC=auto\nRUNTIME_PM_ON_BAT=auto\n' > /mnt/etc/tlp.d/10-gpu-pm.conf
+	fi
 	if [[ -f "${SCRIPT_DIR}/Conf_files/Environment/51-android.rules" ]]; then install -Dm644 "${SCRIPT_DIR}/Conf_files/Environment/51-android.rules" /mnt/etc/udev/rules.d/51-android.rules ; fi
 	if [[ -f "${SCRIPT_DIR}/Conf_files/Environment/10-hybrid-gpu" ]]; then install -Dm644 "${SCRIPT_DIR}/Conf_files/Environment/10-hybrid-gpu" /mnt/etc/profile.d/10-hybrid-gpu.sh ; fi
 	if [[ -f "${SCRIPT_DIR}/Conf_files/Environment/dgpu-run" ]]; then install -Dm755 "${SCRIPT_DIR}/Conf_files/Environment/dgpu-run" /mnt/usr/local/bin/dgpu-run ; fi
@@ -563,7 +572,6 @@ ServiceSetup () {
 
 		install -Dm755 "${SCRIPT_DIR}/Conf_files/Quickshell/qs-session" /mnt/usr/bin/qs-session
 		sed -i -e "s|__USER__|${UN}|g" -e "s|__WM_CMD__|${dbus_wrap}${wm_exec}|g" /mnt/usr/bin/qs-session
-		
 		printf 'ALL ALL=(root) NOPASSWD: /usr/bin/qs-session --switch *, /usr/bin/poweroff, /usr/bin/reboot, /usr/bin/zzz, /usr/bin/ZZZ, /sbin/poweroff, /sbin/reboot, /sbin/zzz, /sbin/ZZZ\n' > /mnt/etc/sudoers.d/90-qs-switch ; chmod 440 /mnt/etc/sudoers.d/90-qs-switch
 
 		if [[ "$dm_l" == "quickshell" ]]; then
