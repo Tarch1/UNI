@@ -1,0 +1,41 @@
+#!/bin/sh
+if [ "$#" -eq 0 ]; then
+	echo "Usage: dgpu-run <command> [args...]" >&2
+	exit 1
+fi
+
+unset DRI_PRIME __NV_PRIME_RENDER_OFFLOAD __NV_PRIME_RENDER_OFFLOAD_PROVIDER \
+      __GLX_VENDOR_LIBRARY_NAME __EGL_VENDOR_LIBRARY_FILENAMES \
+      VK_LOADER_DRIVERS_DISABLE MESA_VK_DEVICE_SELECT VDPAU_DRIVER
+
+_sec_vendor=""
+_sec_dev=""
+_sec_pci=""
+for _c in /sys/class/drm/card*; do
+	case "${_c##*/}" in card[0-9]|card[0-9][0-9]) ;; *) continue ;; esac
+	_dev="$_c/device"
+	[ -r "$_dev/vendor" ] && [ -r "$_dev/boot_vga" ] || continue
+	read -r _bv < "$_dev/boot_vga"
+	if [ "$_bv" = "0" ]; then
+		read -r _sec_vendor < "$_dev/vendor"
+		read -r _sec_dev < "$_dev/device"
+		_sec_pci=$(basename "$(readlink -f "$_dev")")
+		break
+	fi
+done
+
+case "$_sec_vendor" in
+	0x10de)
+		export __NV_PRIME_RENDER_OFFLOAD=1
+		export __NV_PRIME_RENDER_OFFLOAD_PROVIDER=NVIDIA-G0
+		export __GLX_VENDOR_LIBRARY_NAME=nvidia
+		export __VK_LAYER_NV_optimus=NVIDIA_only
+		;;
+	0x1002|0x8086)
+		_pci_id=$(printf '%s' "$_sec_pci" | tr ':.' '__')
+		export DRI_PRIME="pci-${_pci_id}"
+		export MESA_VK_DEVICE_SELECT="${_sec_vendor#0x}:${_sec_dev#0x}!"
+		;;
+esac
+
+exec "$@"

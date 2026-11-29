@@ -1,0 +1,45 @@
+_pri_vendor=""
+_pri_dev=""
+_sec_vendor=""
+for _c in /sys/class/drm/card*; do
+	case "${_c##*/}" in card[0-9]|card[0-9][0-9]) ;; *) continue ;; esac
+	_dev="$_c/device"
+	[ -r "$_dev/vendor" ] && [ -r "$_dev/boot_vga" ] || continue
+	read -r _bv < "$_dev/boot_vga"
+	read -r _vn < "$_dev/vendor"
+	read -r _dv < "$_dev/device"
+	if [ "$_bv" = "1" ]; then
+		_pri_vendor="$_vn"
+		_pri_dev="$_dv"
+	else
+		_sec_vendor="$_vn"
+	fi
+done
+
+if [ -n "$_pri_vendor" ] && [ -n "$_sec_vendor" ]; then
+	export DRI_PRIME=0
+	case "$_sec_vendor" in
+		0x10de)
+			export __NV_PRIME_RENDER_OFFLOAD=0
+			export __GLX_VENDOR_LIBRARY_NAME=mesa
+			export __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json
+			export VK_LOADER_DRIVERS_DISABLE='*nvidia*'
+			export VDPAU_DRIVER=null
+			;;
+		0x1002)
+			if [ "$_pri_vendor" != "0x1002" ]; then
+				export VK_LOADER_DRIVERS_DISABLE='*radeon*'
+			else
+				export MESA_VK_DEVICE_SELECT="${_pri_vendor#0x}:${_pri_dev#0x}!"
+			fi
+			;;
+		0x8086)
+			if [ "$_pri_vendor" != "0x8086" ]; then
+				export VK_LOADER_DRIVERS_DISABLE='*intel*'
+			else
+				export MESA_VK_DEVICE_SELECT="${_pri_vendor#0x}:${_pri_dev#0x}!"
+			fi
+			;;
+	esac
+fi
+unset _c _dev _bv _vn _dv _pri_vendor _pri_dev _sec_vendor
