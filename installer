@@ -286,6 +286,8 @@ FileSystemFormat () {
 								echo "[!] Warning: failed to unify LUKS passphrase on $part. Skipping auto-unlock entry."
 							fi
 							rm -f /tmp/luks_old.key /tmp/luks_new.key
+						elif [[ "${CRYPT:-0}" -eq 0 ]]; then
+							CRYPT_ADD_MAP+=("$cname:$(blkid -s UUID -o value "$part")")
 						fi
 					fi
 					target_add="/dev/mapper/$cname"
@@ -331,22 +333,31 @@ BaseSystemInstall () {
 	fi
 }
 FStabGen () {
-	if [[ "${CRYPT:-0}" -eq 1 && ( ${#CRYPT_ADD_MAP[@]} -gt 0 || "${EPHEMERAL_SWAP:-0}" -eq 1 ) ]]; then
+	if [[ ${#CRYPT_ADD_MAP[@]} -gt 0 || ( "${CRYPT:-0}" -eq 1 && "${EPHEMERAL_SWAP:-0}" -eq 1 ) ]]; then
 		: > /mnt/etc/crypttab
 		if [[ "${OS,,}" == "artix" && "$init_sys" == "openrc" ]]; then : > /mnt/etc/conf.d/dmcrypt ; fi
 		if [[ ${#CRYPT_ADD_MAP[@]} -gt 0 ]]; then
-			install -m 600 /dev/null /mnt/etc/crypt_key.bin
-			dd if=/dev/urandom bs=64 count=1 of=/mnt/etc/crypt_key.bin status=none
+			if [[ "${CRYPT:-0}" -eq 1 ]]; then
+				install -m 600 /dev/null /mnt/etc/crypt_key.bin
+				dd if=/dev/urandom bs=64 count=1 of=/mnt/etc/crypt_key.bin status=none
+			fi
 			for ce in "${CRYPT_ADD_MAP[@]}"; do
 				local c_name="${ce%%:*}" c_uuid="${ce#*:}"
-				printf '%s' "$PASS" | cryptsetup luksAddKey -q "/dev/disk/by-uuid/$c_uuid" /mnt/etc/crypt_key.bin -d -
-				printf '%s UUID=%s /etc/crypt_key.bin luks,nofail\n' "$c_name" "$c_uuid" >> /mnt/etc/crypttab
-				if [[ "${OS,,}" == "artix" && "$init_sys" == "openrc" ]]; then
-					printf "target='%s'\nsource='/dev/disk/by-uuid/%s'\nkey='/etc/crypt_key.bin'\n\n" "$c_name" "$c_uuid" >> /mnt/etc/conf.d/dmcrypt
+				if [[ "${CRYPT:-0}" -eq 1 ]]; then
+					printf '%s' "$PASS" | cryptsetup luksAddKey -q "/dev/disk/by-uuid/$c_uuid" /mnt/etc/crypt_key.bin -d -
+					printf '%s UUID=%s /etc/crypt_key.bin luks,nofail\n' "$c_name" "$c_uuid" >> /mnt/etc/crypttab
+					if [[ "${OS,,}" == "artix" && "$init_sys" == "openrc" ]]; then
+						printf "target='%s'\nsource='/dev/disk/by-uuid/%s'\nkey='/etc/crypt_key.bin'\n\n" "$c_name" "$c_uuid" >> /mnt/etc/conf.d/dmcrypt
+					fi
+				else
+					printf '%s UUID=%s none luks,nofail\n' "$c_name" "$c_uuid" >> /mnt/etc/crypttab
+					if [[ "${OS,,}" == "artix" && "$init_sys" == "openrc" ]]; then
+						printf "target='%s'\nsource='/dev/disk/by-uuid/%s'\n\n" "$c_name" "$c_uuid" >> /mnt/etc/conf.d/dmcrypt
+					fi
 				fi
 			done
 		fi
-		if [[ "${EPHEMERAL_SWAP:-0}" -eq 1 && -n "$SWAP_PARTUUID" ]]; then
+		if [[ "${CRYPT:-0}" -eq 1 && "${EPHEMERAL_SWAP:-0}" -eq 1 && -n "$SWAP_PARTUUID" ]]; then
 			printf 'cryptswap PARTUUID=%s /dev/urandom swap,cipher=aes-xts-plain64,size=512,sector-size=4096\n' "$SWAP_PARTUUID" >> /mnt/etc/crypttab
 			if [[ "${OS,,}" == "artix" && "$init_sys" == "openrc" ]]; then
 				printf "swap='cryptswap'\nsource='/dev/disk/by-partuuid/%s'\noptions='-c aes-xts-plain64 -s 512 --sector-size 4096'\n\n" "$SWAP_PARTUUID" >> /mnt/etc/conf.d/dmcrypt
@@ -369,8 +380,9 @@ FStabGen () {
 	if [[ "${EPHEMERAL_SWAP:-0}" -eq 1 ]]; then
 		printf '/dev/mapper/cryptswap none swap defaults 0 0\n' >> /mnt/etc/fstab
 	fi
+	local users_gid ; users_gid=$(awk -F: '$1=="users"{print $3; exit}' /mnt/etc/group 2>/dev/null || true) ; users_gid="${users_gid:-1000}"
 	sed -i -E -e '/\/media\// s/relatime/noatime,nofail/' \
-		-e '/[[:space:]]exfat[[:space:]]/ s/^([^#[:space:]][^[:space:]]*[[:space:]]+[^[:space:]]+[[:space:]]+exfat[[:space:]]+)[^[:space:]]+[[:space:]]+[0-9]+[[:space:]]+[0-9]+[[:space:]]*$/\1rw,noatime,nofail,uid=1000,gid=1000,umask=0002\t0 0/' /mnt/etc/fstab
+		-e "/[[:space:]]exfat[[:space:]]/ s/^([^#[:space:]][^[:space:]]*[[:space:]]+[^[:space:]]+[[:space:]]+exfat[[:space:]]+)[^[:space:]]+[[:space:]]+[0-9]+[[:space:]]+[0-9]+[[:space:]]*$/\1rw,noatime,nofail,uid=1000,gid=${users_gid},umask=0002\t0 0/" /mnt/etc/fstab
 	if [[ "${OS,,}" == "artix" && "$init_sys" == "openrc" && "$SWAP" == "swapfile" && "$FS" == "btrfs" && -f /mnt/etc/conf.d/swap ]]; then
 		sed -i -e 's/^#rc_before="!localmount"/rc_before="!localmount"/' \
 			-e 's/^#rc_need="localmount"/rc_need="localmount"/' /mnt/etc/conf.d/swap
@@ -600,7 +612,7 @@ BootloaderSetup () {
 	if [[ "$os_l" == "void" ]]; then irfs="initramfs-${kname#vmlinuz-}.img" ; else irfs="initramfs-$KERNEL.img" ; fi
 	if [[ "$FS" == "btrfs" ]]; then rootflags='rootflags=subvol=@' ; fi
 	if [[ ${#nvidiadrivers[@]} -gt 0 ]]; then nvdrm="nvidia-drm.modeset=1 nvidia-drm.fbdev=1" ; fi
-	if [[ "${GPUMANAGERsel,,}" == "cardwire" ]]; then nvosi="lsm=lockdown,capability,landlock,bpf" ; fi
+	if [[ "${GPUMANAGERsel,,}" == "cardwire" ]]; then if [[ "${HIB:-0}" -eq 1 ]]; then nvosi="lsm=capability,landlock,bpf" ; else nvosi="lsm=lockdown,capability,landlock,bpf" ; fi ; fi
 	if [[ "$VBTsel" -eq 1 && "$VM_TYPE" == "vmware" ]]; then vm_flags="mem_sleep_default=shallow" ; fi
 	if [[ "$CPU_TYPE" == "Intel" || "$CPU_TYPE" == "Both" ]] && [[ -f /mnt/boot/intel-ucode.img ]]; then ucode_imgs+=("intel-ucode.img") ; fi
 	if [[ "$CPU_TYPE" == "AMD" || "$CPU_TYPE" == "Both" ]] && [[ -f /mnt/boot/amd-ucode.img ]]; then ucode_imgs+=("amd-ucode.img") ; fi
@@ -706,7 +718,13 @@ BootloaderSetup () {
 PKGcheck () {
 	echo "Initializing package groups..."
 	local dm_l="${DM,,}" bl_l="${BL,,}" os_l="${OS,,}"
-	microcode=() ; amddrivers=() ; nvidiadrivers=()
+	microcode=() ; amddrivers=() ; nvidiadrivers=() ; AUR_PKGS=()
+	local has_add_luks=0
+	if [[ "${ADD_SETUP:-0}" -eq 1 && "${ADD_FORMAT:-0}" -eq 0 ]]; then
+		for p in "${ADD_PARTS[@]}"; do
+			if [[ "$(blkid -s TYPE -o value "$p" 2>/dev/null || true)" == "crypto_LUKS" ]]; then has_add_luks=1 ; break ; fi
+		done
+	fi
 	if [[ "$CPU_TYPE" == "Intel" || "$CPU_TYPE" == "Both" ]]; then microcode+=(intel-ucode) ; fi
 	if [[ "$CPU_TYPE" == "AMD" || "$CPU_TYPE" == "Both" ]]; then
 		if [[ "$os_l" == "void" ]]; then microcode+=(linux-firmware-amd) ; else microcode+=(amd-ucode) ; fi
@@ -763,7 +781,7 @@ PKGcheck () {
 	if [[ "$os_l" != "void" ]]; then fs+=(ntfsprogs) ; fi
 	if [[ "$FS" == "ext4" ]]; then fs+=(e2fsprogs) ; fi
 	if [[ "$FS" == "btrfs" || "${ADD_FS:-}" == "btrfs" ]]; then fs+=(btrfs-progs) ; fi
-	if [[ "${CRYPT:-0}" -eq 1 ]]; then fs+=(cryptsetup) ; fi
+	if [[ "${CRYPT:-0}" -eq 1 || "$has_add_luks" -eq 1 ]]; then fs+=(cryptsetup) ; fi
 	if [[ "${LVM:-0}" -eq 1 ]]; then fs+=(lvm2) ; fi
 	grub=() ; grubbtrfs=() ; limine=() ; refind=() ; uki=()
 	case "$bl_l" in
@@ -782,7 +800,7 @@ PKGcheck () {
 	if [[ "$UI" == "Quickshell" && ( "$os_l" == "arch" || ( "$os_l" == "artix" && "${ARCHREPO:-0}" == "1" ) ) ]]; then utility+=(python-onnxruntime-cpu python-pillow python-numpy) ; fi
 	if [[ "$DE" == "Niri" && "$UI" != "Quickshell" ]]; then utility+=(awww) ; fi
 	if [[ "$os_l" != "void" ]]; then utility+=(lact cowfortune pacman-contrib) ; fi
-	if [[ "$os_l" == "artix" && "${CRYPT:-0}" -eq 1 ]]; then utility+=("cryptsetup-${init_sys}") ; fi
+	if [[ "$os_l" == "artix" && ( "${CRYPT:-0}" -eq 1 || "$has_add_luks" -eq 1 ) ]]; then utility+=("cryptsetup-${init_sys}") ; fi
 	if [[ "$os_l" == "artix" && "${LVM:-0}" -eq 1 ]]; then utility+=("lvm2-${init_sys}") ; fi
 	if [[ "$os_l" == "arch" && "${ZRAM:-0}" -eq 1 ]]; then utility+=(zram-generator) ; fi
 	if [[ "$IS_LAPTOP" -eq 1 ]]; then
@@ -796,7 +814,6 @@ PKGcheck () {
 		elif [[ "$VM_TYPE" == "vbox" ]]; then if [[ "$os_l" == "void" ]]; then utility+=(virtualbox-ose-guest) ; else utility+=(virtualbox-guest-utils) ; fi
 		fi
 	fi
-	if [[ "${GPUMANAGERsel,,}" =~ ^(envycontrol|cardwire)$ ]]; then utility+=("${GPUMANAGERsel,,}") ; fi
 	if [[ "$os_l" == "void" ]]; then vulkan=(vulkan-loader) ; else vulkan=(vulkan-icd-loader vulkan-mesa-layers) ; if [[ "$CPU_TYPE" == "Intel" || "$CPU_TYPE" == "Both" ]]; then vulkan+=(vulkan-intel) ; fi ; fi
 	if [[ "$os_l" == "void" ]]; then
 		VOID_REPOS=(void-repo-nonfree) ; if [[ "$LIBRARY" == "GLIBC" ]]; then VOID_REPOS+=(void-repo-multilib void-repo-multilib-nonfree) ; fi
@@ -805,6 +822,11 @@ PKGcheck () {
 	echo "Checking remote package availability..."
 	declare -A repo_map=()
 	if [[ "$os_l" == "void" ]]; then while read -r pkg; do [[ -n "$pkg" ]] && repo_map["$pkg"]=1 ; done < <($PKGmanager$PKGchk -R -s "" | awk '{print $2}' | sed 's/-[0-9].*//') ; else while read -r pkg; do [[ -n "$pkg" ]] && repo_map["$pkg"]=1 ; done < <($PKGmanager$PKGinst"lq") ; fi
+	if [[ "${GPUMANAGERsel,,}" =~ ^(envycontrol|cardwire)$ ]]; then
+		local gm_pkg="${GPUMANAGERsel,,}"
+		if [[ -n "${repo_map[$gm_pkg]:-}" || "$os_l" == "void" ]]; then utility+=("$gm_pkg")
+		else AUR_PKGS+=("$gm_pkg") ; fi
+	fi
 	local y="amddrivers apps archive audio baselinux baseutils bluetooth bootloaderutility btrfsutility desktop displaymanager filemanager fonts fs grub grubbtrfs hardwareacceleration kernel limine logind microcode net nvidiadrivers print refind uki utility vulkan" ; local miss=()
 	for group in $y; do local -n current_group="$group" ; if [[ ${#current_group[@]} -eq 0 ]]; then continue ; fi ; local valid_pkgs=() ; for pkg in "${current_group[@]}"; do if [[ -n "${repo_map[$pkg]:-}" ]]; then valid_pkgs+=("$pkg") ; else miss+=("$pkg") ; fi ; done ; current_group=("${valid_pkgs[@]}") ; done
 	if [[ ${#miss[@]} -gt 0 ]]; then echo -e "\n[!] WARNING: Unavailable packages:\n$(printf ' - %s\n' "${miss[@]}" | sort -u)\n" ; printf '%s\n' "${miss[@]}" | sort -u > pkg_missed ; YesNoSel "Are these packages CRITICAL for installation? (Yes = Abort / No = Skip and continue)" ; if [[ "$CC" -eq 1 ]]; then echo "[-] Installation aborted by user." ; exit 0 ; else echo "[*] Missing packages removed." ; fi ; fi
@@ -824,7 +846,18 @@ UserSetup () {
 		echo "%wheel ALL=(ALL:ALL) NOPASSWD: ALL" > /mnt/etc/sudoers.d/99-installer-temp
 		CR_USER "git clone https://aur.archlinux.org/trizen.git /tmp/trizen && cd /tmp/trizen && makepkg -si --noconfirm"
 		rm -rf /mnt/tmp/trizen
-		if [[ -f "${SCRIPT_DIR}/Conf_files/bashrc" ]]; then install -Dm644 "${SCRIPT_DIR}/Conf_files/bashrc" /mnt/etc/bash/bashrc.d/"$UN".bashrc ; fi
+		if [[ ${#AUR_PKGS[@]} -gt 0 ]]; then
+			CR_USER "trizen -S --noconfirm --needed ${AUR_PKGS[*]}" || echo "[!] Warning: AUR installation failed for: ${AUR_PKGS[*]}"
+			if [[ "$os_l" == "arch" && "${GPUMANAGERsel,,}" == "cardwire" && -f /mnt/usr/lib/systemd/system/cardwire.service ]]; then
+				CR systemctl enable cardwire || true
+			fi
+		fi
+		if [[ -f "${SCRIPT_DIR}/Conf_files/bashrc" ]]; then
+			install -Dm644 "${SCRIPT_DIR}/Conf_files/bashrc" /mnt/etc/bash/bashrc.d/"$UN".bashrc
+			if [[ "$os_l" == "arch" && -f /mnt/etc/bash.bashrc ]] && ! grep -q "bashrc.d" /mnt/etc/bash.bashrc; then
+				printf '\nfor f in /etc/bash/bashrc.d/*.bashrc; do [ -r "$f" ] && . "$f"; done\n' >> /mnt/etc/bash.bashrc
+			fi
+		fi
 		if [[ -f "${SCRIPT_DIR}/Conf_files/Environment/50-bootbackup.hook" ]]; then install -Dm644 "${SCRIPT_DIR}/Conf_files/Environment/50-bootbackup.hook" /mnt/etc/pacman.d/hooks/50-bootbackup.hook ; fi
 	fi
 	if [[ -f "${SCRIPT_DIR}/Conf_files/kitty.conf" ]]; then
