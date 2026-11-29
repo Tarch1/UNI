@@ -369,14 +369,8 @@ FStabGen () {
 	if [[ "${EPHEMERAL_SWAP:-0}" -eq 1 ]]; then
 		printf '/dev/mapper/cryptswap none swap defaults 0 0\n' >> /mnt/etc/fstab
 	fi
-	sed -i -e '/\/media\// s/relatime/noatime,nofail/' \
-		-e '/exfat/ s/user_id=[0-9]*,group_id=[0-9]*/uid=1000,gid=1000,umask=0002/g' \
-		-e '/exfat/ s/fmask=[0-9]*,dmask=[0-9]*/uid=1000,gid=1000,fmask=0002,dmask=0002/' \
-		-e '/exfat/ { /uid=/! s/noatime/noatime,uid=1000,gid=1000,umask=0002/; }' \
-		-e '/exfat/ { /nofail/! s/noatime/noatime,nofail/; }' \
-		-e '/exfat/ s/,default_permissions//g' \
-		-e '/exfat/ s/,allow_other//g' \
-		-e '/exfat/ s/[[:space:]]0[[:space:]]2$/ 0 0/' /mnt/etc/fstab
+	sed -i -E -e '/\/media\// s/relatime/noatime,nofail/' \
+		-e '/[[:space:]]exfat[[:space:]]/ s/^([^#[:space:]][^[:space:]]*[[:space:]]+[^[:space:]]+[[:space:]]+exfat[[:space:]]+)[^[:space:]]+[[:space:]]+[0-9]+[[:space:]]+[0-9]+[[:space:]]*$/\1rw,noatime,nofail,uid=1000,gid=1000,umask=0002\t0 0/' /mnt/etc/fstab
 	if [[ "${OS,,}" == "artix" && "$init_sys" == "openrc" && "$SWAP" == "swapfile" && "$FS" == "btrfs" && -f /mnt/etc/conf.d/swap ]]; then
 		sed -i -e 's/^#rc_before="!localmount"/rc_before="!localmount"/' \
 			-e 's/^#rc_need="localmount"/rc_need="localmount"/' /mnt/etc/conf.d/swap
@@ -774,7 +768,7 @@ PKGcheck () {
 	kernel=("${KERNEL}" "${KERNEL}-headers") ; if [[ "$os_l" == "void" ]]; then kernel+=(linux-firmware-network) ; else kernel+=(linux-firmware) ; fi
 	if [[ "$IRF" =~ ^(booster|dracut|mkinitcpio)$ ]]; then kernel+=("$IRF") ; fi
 	if [[ "$os_l" == "artix" ]]; then logind=(elogind elogind-"${init_sys}" "${init_sys}"-settingsd) ; elif [[ "$os_l" == "void" ]]; then logind=(seatd elogind) ; else logind=() ; fi
-	net=(iwd chrony) ; if [[ "$os_l" == "void" ]]; then net+=(NetworkManager) ; else net+=(networkmanager) ; fi ; if [[ "$os_l" == "artix" ]]; then net+=("iwd-${init_sys}" "chrony-${init_sys}" "networkmanager-${init_sys}") ; fi
+	net=(iwd chrony wireless-regdb) ; if [[ "$os_l" == "void" ]]; then net+=(NetworkManager) ; else net+=(networkmanager) ; fi ; if [[ "$os_l" == "artix" ]]; then net+=("iwd-${init_sys}" "chrony-${init_sys}" "networkmanager-${init_sys}") ; fi
 	print=(cups cups-pdf) ; if [[ "$os_l" == "void" ]]; then print+=(avahi-daemon cups-filters) ; else print+=(avahi system-config-printer) ; fi ; if [[ "$os_l" == "artix" ]]; then print+=("avahi-${init_sys}" "cups-${init_sys}") ; fi
 	utility=(imv featherpad ffmpeg libqalculate fd btop fwupd fastfetch grim slurp wf-recorder wlsunset libnotify wl-clipboard xclip swappy brightnessctl playerctl pavucontrol xorg-xwayland)
 	if [[ "$UI" == "Quickshell" && ( "$os_l" == "arch" || ( "$os_l" == "artix" && "${ARCHREPO:-0}" == "1" ) ) ]]; then utility+=(python-onnxruntime-cpu python-pillow python-numpy) ; fi
