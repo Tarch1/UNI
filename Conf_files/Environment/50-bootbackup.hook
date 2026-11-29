@@ -4,6 +4,17 @@ Operation = Install
 Operation = Remove
 Type = Path
 Target = boot/*
+Target = usr/lib/modules/*/vmlinuz
+
+[Trigger]
+Operation = Upgrade
+Operation = Install
+Type = Package
+Target = nvidia
+Target = nvidia-*
+Target = booster
+Target = mkinitcpio
+Target = dracut
 
 [Action]
 Depends = rsync
