@@ -569,9 +569,7 @@ ServiceSetup () {
 
 		install -Dm755 "${SCRIPT_DIR}/Conf_files/Quickshell/qs-session" /mnt/usr/bin/qs-session
 		sed -i -e "s|__USER__|${UN}|g" -e "s|__WM_CMD__|${dbus_wrap}${wm_exec}|g" /mnt/usr/bin/qs-session
-		if ! grep -q "10-hybrid-gpu.sh" /mnt/usr/bin/qs-session; then
-			sed -i '1a [ -r /etc/profile.d/10-hybrid-gpu.sh ] && . /etc/profile.d/10-hybrid-gpu.sh' /mnt/usr/bin/qs-session
-		fi
+		
 		printf 'ALL ALL=(root) NOPASSWD: /usr/bin/qs-session --switch *, /usr/bin/poweroff, /usr/bin/reboot, /usr/bin/zzz, /usr/bin/ZZZ, /sbin/poweroff, /sbin/reboot, /sbin/zzz, /sbin/ZZZ\n' > /mnt/etc/sudoers.d/90-qs-switch ; chmod 440 /mnt/etc/sudoers.d/90-qs-switch
 
 		if [[ "$dm_l" == "quickshell" ]]; then
