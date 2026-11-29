@@ -32,15 +32,15 @@ unmount_drive () {
 			dm_name="$(<"/sys/block/${dm_name}/dm/name")"
 		fi
 		case "$type" in
-			lvm)					if command -v lvchange &>/dev/null; then lvchange -an "$dev" 2>/dev/null || true ; fi
-									if command -v dmsetup &>/dev/null; then dmsetup remove -f "$dm_name" 2>/dev/null || true ; fi
+			lvm)					if command -v lvchange &>/dev/null; then timeout -k 2 10 lvchange -an --noudevsync "$dev" 2>/dev/null || true ; fi
+									if command -v dmsetup &>/dev/null; then timeout -k 2 10 dmsetup remove -f --noudevsync "$dm_name" 2>/dev/null || true ; fi
 									;;
-			crypt)					if command -v cryptsetup &>/dev/null; then cryptsetup close "$dm_name" 2>/dev/null || true ; fi
-									if command -v dmsetup &>/dev/null; then dmsetup remove -f "$dm_name" 2>/dev/null || true ; fi
+			crypt)					if command -v cryptsetup &>/dev/null; then timeout -k 2 10 cryptsetup close "$dm_name" 2>/dev/null || true ; fi
+									if command -v dmsetup &>/dev/null; then timeout -k 2 10 dmsetup remove -f --noudevsync "$dm_name" 2>/dev/null || true ; fi
 									;;
-			raid*)					if command -v mdadm &>/dev/null; then mdadm --stop "$dev" 2>/dev/null || true ; fi
+			raid*)					if command -v mdadm &>/dev/null; then timeout -k 2 10 mdadm --stop "$dev" 2>/dev/null || true ; fi
 									;;
-			dm|linear|multipath)	if command -v dmsetup &>/dev/null; then dmsetup remove -f "$dm_name" 2>/dev/null || true ; fi
+			dm|linear|multipath)	if command -v dmsetup &>/dev/null; then timeout -k 2 10 dmsetup remove -f --noudevsync "$dm_name" 2>/dev/null || true ; fi
 									;;
 		esac
 	done < <(lsblk -rnpo NAME,TYPE "$disk" 2>/dev/null | tac || true)
@@ -85,11 +85,11 @@ DiskPartition () {
 	if grep -qs '/tmp/btrpool' /proc/mounts; then umount -R /tmp/btrpool 2>/dev/null || umount -R -l /tmp/btrpool 2>/dev/null || true ; fi
 	if grep -qs '/mnt' /proc/mounts; then
 		echo "[i] Found active mount point in /mnt. Unmounting..."
-		if command -v fuser &>/dev/null; then fuser -km /mnt 2>/dev/null || true ; fi
-		umount -R /mnt 2>/dev/null || umount -R -l /mnt 2>/dev/null || true
+		if command -v fuser &>/dev/null; then timeout -k 2 5 fuser -km /mnt 2>/dev/null || true ; fi
+		timeout -k 2 10 umount -R /mnt 2>/dev/null || timeout -k 2 10 umount -R -l /mnt 2>/dev/null || true
 	fi
-	if command -v vgchange &>/dev/null; then timeout 10 vgchange -an --noudevsync 2>/dev/null || true ; fi
-	for dev in /dev/mapper/crypt*; do [[ -b "$dev" ]] && { cryptsetup close "${dev##*/}" 2>/dev/null || dmsetup remove -f "${dev##*/}" 2>/dev/null || true; } || true ; done
+	if command -v vgchange &>/dev/null; then timeout -k 2 10 vgchange -an --noudevsync 2>/dev/null || true ; fi
+	for dev in /dev/mapper/crypt*; do [[ -b "$dev" ]] || continue ; timeout -k 2 10 cryptsetup close "${dev##*/}" 2>/dev/null || timeout -k 2 10 dmsetup remove -f --noudevsync "${dev##*/}" 2>/dev/null || true ; done
 	local live_pkgs=()
 	if ! command -v sgdisk &>/dev/null; then live_pkgs+=(gptfdisk) ; fi
 	if ! command -v parted &>/dev/null; then live_pkgs+=(parted) ; fi
