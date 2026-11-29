@@ -424,11 +424,21 @@ PackageInstall () {
 }
 KernelSetup () {
 	if [[ "$CPU_TYPE" == "Intel" || "$CPU_TYPE" == "Both" ]]; then modules+=(vmd) ; fi
+	mkdir -p /mnt/etc/udev/rules.d
+	local gpu_pm_rules=(
+		'ATTR{class}=="0x03[0-9]*", ATTR{boot_vga}=="0"'
+		'ATTR{vendor}=="0x10de", ATTR{class}=="0x040300"'
+		'ATTR{vendor}=="0x10de", ATTR{class}=="0x0c0330"'
+		'ATTR{vendor}=="0x10de", ATTR{class}=="0x0c8000"'
+	)
+	: > /mnt/etc/udev/rules.d/80-gpu-pm.rules
+	for rule in "${gpu_pm_rules[@]}"; do
+		printf 'ACTION=="add|bind", SUBSYSTEM=="pci", %s, TEST=="power/control", ATTR{power/control}="auto"\n' "$rule" >> /mnt/etc/udev/rules.d/80-gpu-pm.rules
+	done
 	if [[ ${#nvidiadrivers[@]} -gt 0 ]]; then
 		modules+=(nvidia nvidia_modeset nvidia_uvm nvidia_drm)
-		mkdir -p /mnt/etc/modprobe.d /mnt/etc/udev/rules.d
+		mkdir -p /mnt/etc/modprobe.d
 		printf 'blacklist nouveau\noptions nouveau modeset=0\noptions nvidia-drm modeset=1 fbdev=1\noptions nvidia NVreg_DynamicPowerManagement=0x02 NVreg_UsePageAttributeTable=1\n' > /mnt/etc/modprobe.d/nvidia.conf
-		printf 'ACTION=="add|bind", SUBSYSTEM=="pci", ATTR{vendor}=="0x10de", ATTR{class}=="0x03[0-9]*", TEST=="power/control", ATTR{power/control}="auto"\nACTION=="add|bind", SUBSYSTEM=="pci", ATTR{vendor}=="0x10de", ATTR{class}=="0x040300", TEST=="power/control", ATTR{power/control}="auto"\n' > /mnt/etc/udev/rules.d/80-nvidia-pm.rules
 	fi
 	local kver ; kver="$(basename "$(find /mnt/usr/lib/modules/ -maxdepth 1 -mindepth 1 -type d ! -name 'extramodules*' -print -quit)")"
 	case "$IRF" in
@@ -521,7 +531,9 @@ ServiceSetup () {
 	printf 'context.properties = { default.clock.rate = 48000, default.clock.quantum = 1024, default.clock.min-quantum = 32, default.clock.max-quantum = 2048 }\n' > /mnt/etc/pipewire/pipewire.conf.d/99-input-denoise.conf
 	if [[ -f /mnt/etc/bluetooth/main.conf ]]; then sed -i 's/#AutoEnable=false/AutoEnable=true/g' /mnt/etc/bluetooth/main.conf ; fi
 	if [[ "$init_sys" == "systemd" ]]; then CR systemctl --global enable pipewire.socket pipewire-pulse.socket wireplumber.service ; fi
-	if [[ -f "${SCRIPT_DIR}/Conf_files/51-android.rules" ]]; then cp "${SCRIPT_DIR}/Conf_files/51-android.rules" /mnt/etc/udev/rules.d/ ; fi
+	if [[ -f "${SCRIPT_DIR}/Conf_files/Environment/51-android.rules" ]]; then install -Dm644 "${SCRIPT_DIR}/Conf_files/Environment/51-android.rules" /mnt/etc/udev/rules.d/51-android.rules ; fi
+	if [[ -f "${SCRIPT_DIR}/Conf_files/Environment/10-hybrid-gpu" ]]; then install -Dm644 "${SCRIPT_DIR}/Conf_files/Environment/10-hybrid-gpu" /mnt/etc/profile.d/10-hybrid-gpu.sh ; fi
+	if [[ -f "${SCRIPT_DIR}/Conf_files/Environment/dgpu-run" ]]; then install -Dm755 "${SCRIPT_DIR}/Conf_files/Environment/dgpu-run" /mnt/usr/local/bin/dgpu-run ; fi
 
 	if [[ "${HIB:-0}" -eq 1 && "${HIB_DELAY:-0}" -gt 0 ]]; then
 		local logind_dir="/mnt/etc/elogind"
@@ -557,6 +569,9 @@ ServiceSetup () {
 
 		install -Dm755 "${SCRIPT_DIR}/Conf_files/Quickshell/qs-session" /mnt/usr/bin/qs-session
 		sed -i -e "s|__USER__|${UN}|g" -e "s|__WM_CMD__|${dbus_wrap}${wm_exec}|g" /mnt/usr/bin/qs-session
+		if ! grep -q "10-hybrid-gpu.sh" /mnt/usr/bin/qs-session; then
+			sed -i '1a [ -r /etc/profile.d/10-hybrid-gpu.sh ] && . /etc/profile.d/10-hybrid-gpu.sh' /mnt/usr/bin/qs-session
+		fi
 		printf 'ALL ALL=(root) NOPASSWD: /usr/bin/qs-session --switch *, /usr/bin/poweroff, /usr/bin/reboot, /usr/bin/zzz, /usr/bin/ZZZ, /sbin/poweroff, /sbin/reboot, /sbin/zzz, /sbin/ZZZ\n' > /mnt/etc/sudoers.d/90-qs-switch ; chmod 440 /mnt/etc/sudoers.d/90-qs-switch
 
 		if [[ "$dm_l" == "quickshell" ]]; then
@@ -810,7 +825,7 @@ UserSetup () {
 		CR_USER "git clone https://aur.archlinux.org/trizen.git /tmp/trizen && cd /tmp/trizen && makepkg -si --noconfirm"
 		rm -rf /mnt/tmp/trizen
 		if [[ -f "${SCRIPT_DIR}/Conf_files/bashrc" ]]; then install -Dm644 "${SCRIPT_DIR}/Conf_files/bashrc" /mnt/etc/bash/bashrc.d/"$UN".bashrc ; fi
-		if [[ -f "${SCRIPT_DIR}/Conf_files/50-bootbackup.hook" ]]; then install -Dm644 "${SCRIPT_DIR}/Conf_files/50-bootbackup.hook" /mnt/etc/pacman.d/hooks/50-bootbackup.hook ; fi
+		if [[ -f "${SCRIPT_DIR}/Conf_files/Environment/50-bootbackup.hook" ]]; then install -Dm644 "${SCRIPT_DIR}/Conf_files/Environment/50-bootbackup.hook" /mnt/etc/pacman.d/hooks/50-bootbackup.hook ; fi
 	fi
 	if [[ -f "${SCRIPT_DIR}/Conf_files/kitty.conf" ]]; then
 		cp "${SCRIPT_DIR}/Conf_files/kitty.conf" "$ucfg/kitty/"
@@ -854,7 +869,7 @@ UserSetup () {
 
 		echo "Refining user..." ; mkdir -p "$ucfg"/{hypr,wallpapers/{day,night,day_animated,night_animated}} "$uhome/.cache"
 		for conf in "${SCRIPT_DIR}/Conf_files/"*; do
-			if [[ -d "$conf" && ! "$conf" =~ (Hyprland|Niri|Hyprlock|Mango)$ ]]; then
+			if [[ -d "$conf" && ! "$conf" =~ (Hyprland|Niri|Hyprlock|Mango|Environment)$ ]]; then
 				local bname ; bname=$(basename "$conf")
 				if [[ "$UI" == "Quickshell" && "$bname" =~ ^(Waybar|Swaync|Fuzzel)$ ]]; then continue ; fi
 				if [[ "$UI" != "Quickshell" && "$bname" == "Quickshell" ]]; then continue ; fi
@@ -926,7 +941,7 @@ UserSetup () {
 					fi
 				done
 			fi
-			local qs_env="DRI_PRIME=0 __NV_PRIME_RENDER_OFFLOAD=0 __GLX_VENDOR_LIBRARY_NAME=mesa __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json VK_LOADER_DRIVERS_DISABLE=*nvidia* VDPAU_DRIVER=null${va_drv:+ LIBVA_DRIVER_NAME=$va_drv} QT_FFMPEG_DECODING_HW_DEVICE_TYPES=vaapi QSG_RHI_BACKEND=opengl QT_LOGGING_RULES=qt.qpa.wayland.textinput=false"
+			local qs_env="${va_drv:+LIBVA_DRIVER_NAME=$va_drv }QT_FFMPEG_DECODING_HW_DEVICE_TYPES=vaapi QSG_RHI_BACKEND=opengl QT_LOGGING_RULES=qt.qpa.wayland.textinput=false"
 			if [[ "$VBTsel" -eq 1 ]]; then qs_env="QSG_RHI_BACKEND=opengl QSG_RENDER_LOOP=basic QT_LOGGING_RULES=qt.qpa.wayland.textinput=false" ; fi
 			local qs_loop="while :; do env $qs_env quickshell; [[ -f /tmp/qs_lock_active_\$UID ]] || break; sleep 1; done"
 			if [[ -f "$ucfg/hypr/hypridle.conf" ]]; then
@@ -1010,7 +1025,7 @@ UserSetup () {
 	if [[ "$VBTsel" -eq 1 ]]; then
 		printf 'WLR_NO_HARDWARE_CURSORS=1\nWLR_RENDERER_ALLOW_SOFTWARE=1\nLIBGL_ALWAYS_SOFTWARE=1\nKITTY_DISABLE_WAYLAND=1\nQT_QPA_PLATFORMTHEME=qt6ct\n' >> /mnt/etc/environment
 	else
-		printf 'MOZ_ENABLE_WAYLAND=1\nQT_QPA_PLATFORM="wayland;xcb"\nQT_QPA_PLATFORMTHEME=qt6ct\nGDK_BACKEND="wayland,x11"\nSDL_VIDEODRIVER=wayland\nELECTRON_OZONE_PLATFORM_HINT=auto\nDRI_PRIME=0\n__NV_PRIME_RENDER_OFFLOAD=0\n__GLX_VENDOR_LIBRARY_NAME=mesa\n__EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json\nVK_LOADER_DRIVERS_DISABLE="*nvidia*"\nVDPAU_DRIVER=null\nQT_FFMPEG_DECODING_HW_DEVICE_TYPES=vaapi\n' >> /mnt/etc/environment
+		printf 'MOZ_ENABLE_WAYLAND=1\nQT_QPA_PLATFORM="wayland;xcb"\nQT_QPA_PLATFORMTHEME=qt6ct\nGDK_BACKEND="wayland,x11"\nSDL_VIDEODRIVER=wayland\nELECTRON_OZONE_PLATFORM_HINT=auto\nQT_FFMPEG_DECODING_HW_DEVICE_TYPES=vaapi\n' >> /mnt/etc/environment
 		if [[ -n "$va_drv" ]]; then printf 'LIBVA_DRIVER_NAME=%s\n' "$va_drv" >> /mnt/etc/environment ; fi
 	fi
 	mkdir -p /mnt/etc/skel/.config
