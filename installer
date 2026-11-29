@@ -518,12 +518,15 @@ ServiceSetup () {
 	if [[ "$VBTsel" -eq 1 && "$VM_TYPE" == "vmware" && "$os_l" == "arch" ]]; then Services+=( vmtoolsd ) ; fi
 	if [[ "$dm_l" =~ ^(ly|greetd|lightdm|sddm|gdm)$ ]]; then Services+=( "$dm_l" ) ; fi
 	if [[ "${GPUMANAGERsel,,}" == "cardwire" ]]; then
-		Services+=( cardwire )
 		if [[ "$os_l:$init_sys" == "artix:openrc" ]]; then
-			printf '#!/sbin/openrc-run\nname="Cardwire GPU Manager"\ncommand="/usr/bin/cardwire"\ncommand_background="yes"\npidfile="/run/${RC_SVCNAME}.pid"\ndepend() {\n\tneed localmount devfs\n\tafter bootmisc\n}\n' > /mnt/etc/init.d/cardwire ; chmod +x /mnt/etc/init.d/cardwire
+			printf '#!/sbin/openrc-run\nname="Cardwire GPU Manager"\ncommand="/usr/bin/cardwire"\ncommand_background="yes"\npidfile="/run/${RC_SVCNAME}.pid"\ndepend() {\n\tneed localmount devfs\n\tafter bootmisc\n}\n' > /mnt/etc/init.d/cardwire
+			chmod +x /mnt/etc/init.d/cardwire
+			Services+=( cardwire )
 		elif [[ "$os_l" =~ ^(artix|void)$ ]]; then
 			local sv_dir="/mnt/etc/sv/cardwire" ; if [[ "$os_l" == "artix" ]]; then sv_dir="/mnt/etc/runit/sv/cardwire" ; fi
 			mkdir -p "$sv_dir" ; printf '#!/bin/sh\nexec /usr/bin/cardwire\n' > "$sv_dir/run" ; chmod +x "$sv_dir/run"
+			Services+=( cardwire )
+		elif [[ "$os_l" == "arch" && -f /mnt/usr/lib/systemd/system/cardwire.service ]]; then Services+=( cardwire )
 		fi
 	fi
 	for s in "${Services[@]}"; do
