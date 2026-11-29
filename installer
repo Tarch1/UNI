@@ -531,14 +531,6 @@ ServiceSetup () {
 			printf 'zram\n' > /mnt/etc/modules-load.d/zram.conf
 			printf 'options zram num_devices=1\n' > /mnt/etc/modprobe.d/zram.conf
 			printf 'ACTION=="add", KERNEL=="zram0", ATTR{initstate}=="0", ATTR{comp_algorithm}="zstd", ATTR{disksize}="%sG", RUN+="/bin/sh -c '\''PATH=/usr/sbin:/usr/bin:/sbin:/bin; mkswap -U clear /dev/zram0 && swapon -p 100 /dev/zram0'\''"\n' "$ZRAM_DIM" > /mnt/etc/udev/rules.d/99-zram.rules
-			if [[ "$os_l:$init_sys" == "artix:openrc" ]]; then
-				mkdir -p /mnt/etc/conf.d
-				if [[ -f /mnt/etc/conf.d/modules ]] && grep -q '^modules=' /mnt/etc/conf.d/modules; then
-					sed -i 's/^modules="\(.*\)"/modules="\1 zram"/' /mnt/etc/conf.d/modules
-				else
-					printf 'modules="zram"\n' >> /mnt/etc/conf.d/modules
-				fi
-			fi
 		fi
 		if [[ "$SWAP" == "zram" ]]; then
 			mkdir -p /mnt/etc/sysctl.d
