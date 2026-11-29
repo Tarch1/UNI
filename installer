@@ -790,7 +790,9 @@ PKGcheck () {
 		refind) refind=(refind) ;;
 		uki)    uki=(systemd-ukify) ;;
 	esac
-	if [[ "$os_l" == "void" ]]; then hardwareacceleration=(mesa-dri mesa-vaapi mesa-vulkan-radeon) ; else hardwareacceleration=(vkd3d) ; if [[ "$CPU_TYPE" == "Intel" || "$CPU_TYPE" == "Both" ]]; then hardwareacceleration+=(mesa intel-media-driver) ; fi ; fi
+	if [[ "$os_l" == "void" ]]; then hardwareacceleration=(mesa-dri mesa-vaapi) ; if [[ "$CPU_TYPE" == "Intel" || "$CPU_TYPE" == "Both" ]]; then hardwareacceleration+=(intel-video-accel) ; fi
+	else hardwareacceleration=(vkd3d) ; if [[ "$CPU_TYPE" == "Intel" || "$CPU_TYPE" == "Both" ]]; then hardwareacceleration+=(mesa intel-media-driver) ; fi
+	fi
 	kernel=("${KERNEL}" "${KERNEL}-headers") ; if [[ "$os_l" == "void" ]]; then kernel+=(linux-firmware-network) ; else kernel+=(linux-firmware) ; fi
 	if [[ "$IRF" =~ ^(booster|dracut|mkinitcpio)$ ]]; then kernel+=("$IRF") ; fi
 	if [[ "$os_l" == "artix" ]]; then logind=(elogind elogind-"${init_sys}" "${init_sys}"-settingsd) ; elif [[ "$os_l" == "void" ]]; then logind=(seatd elogind) ; else logind=() ; fi
@@ -814,7 +816,9 @@ PKGcheck () {
 		elif [[ "$VM_TYPE" == "vbox" ]]; then if [[ "$os_l" == "void" ]]; then utility+=(virtualbox-ose-guest) ; else utility+=(virtualbox-guest-utils) ; fi
 		fi
 	fi
-	if [[ "$os_l" == "void" ]]; then vulkan=(vulkan-loader) ; else vulkan=(vulkan-icd-loader vulkan-mesa-layers) ; if [[ "$CPU_TYPE" == "Intel" || "$CPU_TYPE" == "Both" ]]; then vulkan+=(vulkan-intel) ; fi ; fi
+	if [[ "$os_l" == "void" ]]; then vulkan=(vulkan-loader) ; if [[ "$CPU_TYPE" == "Intel" || "$CPU_TYPE" == "Both" ]]; then vulkan+=(mesa-vulkan-intel) ; fi
+	else vulkan=(vulkan-icd-loader vulkan-mesa-layers) ; if [[ "$CPU_TYPE" == "Intel" || "$CPU_TYPE" == "Both" ]]; then vulkan+=(vulkan-intel) ; fi
+	fi
 	if [[ "$os_l" == "void" ]]; then
 		VOID_REPOS=(void-repo-nonfree) ; if [[ "$LIBRARY" == "GLIBC" ]]; then VOID_REPOS+=(void-repo-multilib void-repo-multilib-nonfree) ; fi
 		$PKGmanager$PKGinst$PKGupd "${PKGskp[@]}" "${VOID_REPOS[@]}" ; $PKGmanager$PKGinst$PKGupd
