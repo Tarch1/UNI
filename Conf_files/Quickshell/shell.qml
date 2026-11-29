@@ -1014,13 +1014,23 @@ ShellRoot {
     command: ["bash", "-c", "
       bat_d=\"\"; for bd in /sys/class/power_supply/BAT*; do [[ -d \"$bd\" ]] && { bat_d=\"$bd\"; break; }; done
       if [[ -n \"$bat_d\" ]]; then
-        ef=100; [[ -f \"$bat_d/energy_full\" ]] && ef=$(<\"$bat_d/energy_full\") || { [[ -f \"$bat_d/charge_full\" ]] && ef=$(<\"$bat_d/charge_full\"); }
-        efd=100; [[ -f \"$bat_d/energy_full_design\" ]] && efd=$(<\"$bat_d/energy_full_design\") || { [[ -f \"$bat_d/charge_full_design\" ]] && efd=$(<\"$bat_d/charge_full_design\"); }
+        ef=100; efd=100
+        if [[ -r \"$bat_d/energy_full\" && -r \"$bat_d/energy_full_design\" ]]; then
+          ef=$(<\"$bat_d/energy_full\"); efd=$(<\"$bat_d/energy_full_design\")
+        elif [[ -r \"$bat_d/charge_full\" && -r \"$bat_d/charge_full_design\" ]]; then
+          ef=$(<\"$bat_d/charge_full\"); efd=$(<\"$bat_d/charge_full_design\")
+        fi
         b_h=\"$(( ef * 100 / (efd > 0 ? efd : 100) ))%\"
-        pw=0; [[ -f \"$bat_d/power_now\" ]] && pw=$(<\"$bat_d/power_now\")
-        b_p=$(awk -v p=\"$pw\" 'BEGIN{printf \"%.1f W\", p/1000000}')
-        b_c=0; [[ -f \"$bat_d/cycle_count\" ]] && b_c=$(<\"$bat_d/cycle_count\")
-        b_t=\"Li-ion\"; [[ -f \"$bat_d/technology\" ]] && b_t=$(<\"$bat_d/technology\")
+        b_p=\"0.0 W\"
+        if [[ -r \"$bat_d/power_now\" ]]; then
+          pw=$(<\"$bat_d/power_now\")
+          b_p=$(awk -v p=\"${pw:-0}\" 'BEGIN{w=p/1000000; if(w<0) w=-w; printf \"%.1f W\", w}')
+        elif [[ -r \"$bat_d/current_now\" && -r \"$bat_d/voltage_now\" ]]; then
+          cur=$(<\"$bat_d/current_now\"); vol=$(<\"$bat_d/voltage_now\")
+          b_p=$(awk -v c=\"${cur:-0}\" -v v=\"${vol:-0}\" 'BEGIN{w=(c*v)/1000000000000; if(w<0) w=-w; printf \"%.1f W\", w}')
+        fi
+        b_c=\"N/A\"; if [[ -r \"$bat_d/cycle_count\" ]]; then b_c=$(<\"$bat_d/cycle_count\"); (( b_c < 0 )) && b_c=\"N/A\"; fi
+        b_t=\"Li-ion\"; [[ -r \"$bat_d/technology\" ]] && b_t=$(<\"$bat_d/technology\")
       else b_h=\"AC Power\"; b_p=\"0.0 W\"; b_c=\"N/A\"; b_t=\"Virtual / AC\"; fi
       printf '%s|%s|%s|%s\n' \"$b_h\" \"$b_p\" \"$b_c\" \"$b_t\"
     "]
@@ -1070,7 +1080,16 @@ ShellRoot {
         [[ \"$QS_ANIM\" == \"1\" ]] && hyprctl activewindow -j 2>/dev/null | grep -qE '\"fullscreen\": *(1|2|true)' && fs=1
       fi
       if [[ \"$QS_ANIM\" == \"1\" || \"$QS_DPMS\" == \"1\" ]]; then
-        for df in /sys/class/drm/*/dpms; do [[ -f \"$df\" && \"$(<\"$df\")\" == \"Off\" ]] && { dpms=1; break; }; done
+        conn=0; on_c=0
+        for cd in /sys/class/drm/card*-*; do
+          [[ -r \"$cd/status\" && -r \"$cd/dpms\" ]] || continue
+          read -r st < \"$cd/status\" 2>/dev/null || continue
+          [[ \"$st\" == \"connected\" ]] || continue
+          conn=$((conn+1))
+          read -r ds < \"$cd/dpms\" 2>/dev/null || continue
+          [[ \"$ds\" == \"On\" ]] && on_c=$((on_c+1))
+        done
+        (( conn > 0 && on_c == 0 )) && dpms=1
       fi
       printf '%s|%s|%d|%d\n' \"$b\" \"$ws\" \"$fs\" \"$dpms\"
     "]
