@@ -757,7 +757,7 @@ PKGcheck () {
 		refind) refind=(refind) ;;
 		uki)    uki=(systemd-ukify) ;;
 	esac
-	if [[ "$os_l" == "void" ]]; then hardwareacceleration=(mesa-dri mesa-vaapi mesa-vulkan-radeon) ; else hardwareacceleration=(vkd3d) ; if [[ "$CPU_TYPE" == "Intel" || "$CPU_TYPE" == "Both" ]]; then hardwareacceleration+=(intel-media-driver) ; fi ; fi
+	if [[ "$os_l" == "void" ]]; then hardwareacceleration=(mesa-dri mesa-vaapi mesa-vulkan-radeon) ; else hardwareacceleration=(vkd3d) ; if [[ "$CPU_TYPE" == "Intel" || "$CPU_TYPE" == "Both" ]]; then hardwareacceleration+=(mesa intel-media-driver) ; fi ; fi
 	kernel=("${KERNEL}" "${KERNEL}-headers") ; if [[ "$os_l" == "void" ]]; then kernel+=(linux-firmware-network) ; else kernel+=(linux-firmware) ; fi
 	if [[ "$IRF" =~ ^(booster|dracut|mkinitcpio)$ ]]; then kernel+=("$IRF") ; fi
 	if [[ "$os_l" == "artix" ]]; then logind=(elogind elogind-"${init_sys}" "${init_sys}"-settingsd) ; elif [[ "$os_l" == "void" ]]; then logind=(seatd elogind) ; else logind=() ; fi
