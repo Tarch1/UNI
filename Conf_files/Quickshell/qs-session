@@ -99,4 +99,7 @@ elif [[ "${1:-}" == "--locked" ]]; then
 else
 	export QS_START_LOCKED=0
 fi
+
+[[ -r /etc/profile.d/10-hybrid-gpu.sh ]] && source /etc/profile.d/10-hybrid-gpu.sh
+
 __WM_CMD__
