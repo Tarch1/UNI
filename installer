@@ -44,7 +44,10 @@ unmount_drive () {
 									;;
 		esac
 	done < <(lsblk -rnpo NAME,TYPE "$disk" 2>/dev/null | tac || true)
-	udevadm settle || true
+}
+wait_device () {
+	local dev
+	for dev in "$@"; do [[ -n "$dev" ]] || continue ; for _ in {1..50}; do [[ -b "$dev" ]] && break ; sleep 0.1 ; done ; done
 }
 part_path () {
 	local p="" ; if [[ "$1" =~ [0-9]$ ]]; then p="p" ; fi
@@ -116,10 +119,8 @@ DiskPartition () {
 		return 1
 	fi
 	for d in "$DRIVE"?* "$DRIVE"; do [[ -b "$d" ]] && wipefs -af "$d" 2>/dev/null || true ; done
-	udevadm settle || true
 	sgdisk -ozZ "$DRIVE"
 	if command -v partprobe &>/dev/null; then timeout -k 2 5 partprobe "$DRIVE" 2>/dev/null || true ; fi
-	udevadm settle || true
 	SWAP_PART=""
 	if [[ "${LVM:-0}" -eq 0 && "$SWAP" == "partition" ]]; then
 		local swap_gb="${SWAP_DIM:-4}"
@@ -135,8 +136,8 @@ DiskPartition () {
 		else parted -s "$DRIVE" -- mktable gpt mkpart "ESP" fat32 1MiB 513MiB mkpart "LINUX-ROOT" 513MiB 100% set 1 esp on "${lvm_flag[@]}"
 		fi
 	fi
-	udevadm settle || true
 	BOOT_PART="$(part_path "$DRIVE" 1)" ; ROOT_PART="$(part_path "$DRIVE" 2)" ; DEVICE="${DRIVE##*/}"
+	wait_device "$BOOT_PART" "$ROOT_PART" "$SWAP_PART"
 	echo "DRIVE=$DRIVE DEVICE=$DEVICE"
 	if [[ "$ADD_SETUP" -eq 1 && "$ADD_FORMAT" -eq 1 && -n "$ADD_DRIVE" ]]; then
 		unmount_drive "$ADD_DRIVE"
@@ -145,13 +146,11 @@ DiskPartition () {
 			return 1
 		fi
 		for d in "$ADD_DRIVE"?* "$ADD_DRIVE"; do [[ -b "$d" ]] && wipefs -af "$d" 2>/dev/null || true ; done
-		udevadm settle || true
 		sgdisk -ozZ "$ADD_DRIVE"
-		if command -v partprobe &>/dev/null; then partprobe "$ADD_DRIVE" 2>/dev/null || true ; fi
-		udevadm settle || true
+		if command -v partprobe &>/dev/null; then timeout -k 2 5 partprobe "$ADD_DRIVE" 2>/dev/null || true ; fi
 		parted -s "$ADD_DRIVE" -- mktable gpt mkpart "DATA" 1MiB 100%
-		udevadm settle || true
 		ADD_PARTS=("$(part_path "$ADD_DRIVE" 1)")
+		wait_device "${ADD_PARTS[@]}"
 	fi
 	echo 'We can proceed with the formatting of file system'
 	sleep 1 ; echo -e " BP=$BOOT_PART RP=$ROOT_PART SP=${SWAP_PART:-none} AP=${ADD_PARTS[*]}" ; lsblk -f
@@ -196,7 +195,7 @@ FileSystemFormat () {
 
 	UNIfstab="UUID=$BOOT_UUID /boot vfat defaults 0 2\n"
 	if [[ -n "$TARGET_SWAP" ]]; then
-		mkswap -L SWAP "$TARGET_SWAP" ; udevadm settle || true
+		mkswap -L SWAP "$TARGET_SWAP"
 		SWAP_UUID="$(blkid -s UUID -o value "$TARGET_SWAP")"
 		UNIfstab+="UUID=$SWAP_UUID none swap defaults 0 0\n"
 	fi
@@ -371,7 +370,10 @@ FStabGen () {
 		printf '/dev/mapper/cryptswap none swap defaults 0 0\n' >> /mnt/etc/fstab
 	fi
 	sed -i -e '/\/media\// s/relatime/noatime,nofail/' \
-		-e '/exfat/ s/user_id=[0-9]*,group_id=[0-9]*/uid=1000,gid=1000,umask=0002,nofail/g' \
+		-e '/exfat/ s/user_id=[0-9]*,group_id=[0-9]*/uid=1000,gid=1000,umask=0002/g' \
+		-e '/exfat/ s/fmask=[0-9]*,dmask=[0-9]*/uid=1000,gid=1000,fmask=0002,dmask=0002/' \
+		-e '/exfat/ { /uid=/! s/noatime/noatime,uid=1000,gid=1000,umask=0002/; }' \
+		-e '/exfat/ { /nofail/! s/noatime/noatime,nofail/; }' \
 		-e '/exfat/ s/,default_permissions//g' \
 		-e '/exfat/ s/,allow_other//g' \
 		-e '/exfat/ s/[[:space:]]0[[:space:]]2$/ 0 0/' /mnt/etc/fstab
