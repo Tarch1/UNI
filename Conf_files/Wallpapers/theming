@@ -74,8 +74,8 @@ get_wall_mode() {
 }
 
 stop_previous_daemon() {
+	local old_pid ppid
 	if [[ -f "$PIDFILE" ]]; then
-		local old_pid
 		old_pid=$(<"$PIDFILE")
 		if [[ -n "$old_pid" && "$old_pid" != "$$" ]]; then
 			pkill -P "$old_pid" 2>/dev/null || true
@@ -83,6 +83,13 @@ stop_previous_daemon() {
 		fi
 		rm -f "$PIDFILE" 2>/dev/null || true
 	fi
+	for old_pid in $(pgrep -u "${UID:-0}" -f '[t]heming --daemon' 2>/dev/null); do
+		[[ -n "$old_pid" && "$old_pid" != "$$" ]] || continue
+		ppid=$(awk '/^PPid:/{print $2}' "/proc/$old_pid/status" 2>/dev/null || true)
+		[[ "$ppid" == "$$" ]] && continue
+		pkill -P "$old_pid" 2>/dev/null || true
+		kill "$old_pid" 2>/dev/null || true
+	done
 }
 
 # === VIDEO FRAME & SILHOUETTE CACHE ===
@@ -593,7 +600,8 @@ cleanup_daemon() {
 	rm -f "$SIL_TMP" 2>/dev/null || true
 	[[ -f "$PIDFILE" && "$(<"$PIDFILE")" == "$$" ]] && rm -f "$PIDFILE" 2>/dev/null || true
 }
-trap cleanup_daemon EXIT INT TERM
+trap cleanup_daemon EXIT
+trap 'exit 0' INT TERM
 
 stop_previous_daemon
 echo "$$" > "$PIDFILE"
@@ -687,5 +695,6 @@ while true; do
 	else
 		[[ "$CURRENT_THEME" != "night" || -n "$FORCED_MODE" || "$FORCE_ROTATE" -eq 1 ]] && apply_theme "night" "$NIGHT_DIR" "$NIGHT_ANIM_DIR"
 	fi
-	sleep "$CHECK_INTERVAL"
+	sleep "$CHECK_INTERVAL" &
+	wait $!
 done
