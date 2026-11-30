@@ -896,15 +896,22 @@ UserSetup () {
 
 	if [[ "$DE" =~ ^(Hyprland|Niri)$ ]]; then
 		echo "Installing Wallust..." ; local w_ok=0 API_URL
-		API_URL=$(curl -sA "Mozilla/5.0" "https://codeberg.org/api/v1/repos/explosion-mental/wallust/releases/latest" | grep -o '"browser_download_url": *"[^"]*"' | grep 'x86_64-unknown-linux-musl.tar.gz' | cut -d '"' -f 4 || true)
-		if [[ -n "$API_URL" ]] && curl -sA "Mozilla/5.0" -L -o /tmp/wallust_dl.tar.gz "$API_URL" && tar -tf /tmp/wallust_dl.tar.gz &>/dev/null; then
-			tar -xzf /tmp/wallust_dl.tar.gz -C /tmp/
-			local w_bin ; w_bin=$(find /tmp -maxdepth 3 -type f -name "wallust" -print -quit || true)
+		API_URL=$(curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 15 --max-time 30 -A "Mozilla/5.0" "https://codeberg.org/api/v1/repos/explosion-mental/wallust/releases/latest" 2>/dev/null | grep -o '"browser_download_url": *"[^"]*"' | grep 'x86_64-unknown-linux-musl.tar.gz' | cut -d '"' -f 4 || true)
+		if [[ -n "$API_URL" ]] && curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 15 --max-time 60 -A "Mozilla/5.0" -o /tmp/wallust_dl.tar.gz "$API_URL" && tar -tf /tmp/wallust_dl.tar.gz &>/dev/null; then
+			rm -rf /tmp/wallust_extract ; mkdir -p /tmp/wallust_extract
+			tar -xzf /tmp/wallust_dl.tar.gz -C /tmp/wallust_extract
+			local w_bin ; w_bin=$(find /tmp/wallust_extract -maxdepth 3 -type f -name "wallust" -print -quit || true)
 			if [[ -n "$w_bin" ]]; then install -Dm755 "$w_bin" /mnt/usr/bin/wallust ; w_ok=1 ; fi
-			rm -rf /tmp/wallust*
 		fi
+		rm -rf /tmp/wallust_dl.tar.gz /tmp/wallust_extract
 		if [[ "$w_ok" -eq 0 && -f "${SCRIPT_DIR}/Conf_files/wallust" ]]; then echo "Codeberg failed. Using local fallback..." ; install -Dm755 "${SCRIPT_DIR}/Conf_files/wallust" /mnt/usr/bin/wallust ; w_ok=1 ; fi
-		if [[ "$w_ok" -eq 0 ]]; then echo "Fallback failed. Trying package managers..." ; if [[ "$os_l" == "void" ]]; then CR $PKGmanager$PKGinst$PKGupd "${PKGskp[@]}" wallust || echo "Wallust installation failed." ; else CR_USER "trizen -S --noconfirm wallust" || echo "Wallust installation failed." ; fi ; fi
+		if [[ "$w_ok" -eq 0 ]]; then
+			echo "Fallback failed. Trying package managers..."
+			if [[ "$os_l" == "void" ]]; then CR $PKGmanager$PKGinst$PKGupd "${PKGskp[@]}" wallust || true
+			else CR_USER "trizen -S --noconfirm wallust-bin || trizen -S --noconfirm wallust" || true ; fi
+			if CR command -v wallust &>/dev/null; then w_ok=1 ; fi
+		fi
+		if [[ "$w_ok" -eq 0 ]]; then echo "[!] Error: Wallust installation failed across all sources." >&2 ; false ; fi
 		if [[ "$UI" == "Quickshell" && "$os_l" != "void" ]] && ! CR which quickshell &>/dev/null; then CR_USER "trizen -S --noconfirm quickshell-git" || echo "Quickshell installation failed." ; fi
 
 		echo "Refining user..." ; mkdir -p "$ucfg"/{hypr,wallpapers/{day,night,day_animated,night_animated}} "$uhome/.cache"
@@ -972,7 +979,7 @@ UserSetup () {
 				local sam_base="https://huggingface.co/Acly/MobileSAM/resolve/main"
 				for sam_f in mobile_sam_image_encoder.onnx sam_mask_decoder_multi.onnx; do
 					if [[ ! -f "/mnt/usr/share/quickshell/$sam_f" ]]; then
-						if curl -fsSL --connect-timeout 15 --max-time 180 -L -o "/mnt/usr/share/quickshell/${sam_f}.part" "${sam_base}/${sam_f}"; then
+						if curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 15 --max-time 180 -L -o "/mnt/usr/share/quickshell/${sam_f}.part" "${sam_base}/${sam_f}"; then
 							mv -f "/mnt/usr/share/quickshell/${sam_f}.part" "/mnt/usr/share/quickshell/${sam_f}" ; chmod 644 "/mnt/usr/share/quickshell/${sam_f}"
 						else
 							rm -f "/mnt/usr/share/quickshell/${sam_f}.part" "/mnt/usr/share/quickshell/${sam_f}"
