@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Effects
+import QtQuick.Shapes
 import QtMultimedia
 import Quickshell
 import Quickshell.Io
@@ -44,6 +45,43 @@ ShellRoot {
     color: root.fg
     font.family: "JetBrainsMono Nerd Font"
     font.pixelSize: 12
+  }
+
+  component QsRing: Shape {
+    id: ringRoot
+    property real pct: 0
+    property color strokeCol: root.color4
+    property color trackCol: root.subtleFillHover
+    antialiasing: true
+
+    ShapePath {
+      fillColor: "transparent"
+      strokeColor: ringRoot.trackCol
+      strokeWidth: 2.6
+      capStyle: ShapePath.RoundCap
+      PathAngleArc {
+        centerX: ringRoot.width / 2
+        centerY: ringRoot.height / 2
+        radiusX: Math.max(1, ringRoot.width / 2 - 3)
+        radiusY: Math.max(1, ringRoot.height / 2 - 3)
+        startAngle: 0
+        sweepAngle: 360
+      }
+    }
+    ShapePath {
+      fillColor: "transparent"
+      strokeColor: ringRoot.pct > 0.005 ? ringRoot.strokeCol : "transparent"
+      strokeWidth: 2.6
+      capStyle: ShapePath.RoundCap
+      PathAngleArc {
+        centerX: ringRoot.width / 2
+        centerY: ringRoot.height / 2
+        radiusX: Math.max(1, ringRoot.width / 2 - 3)
+        radiusY: Math.max(1, ringRoot.height / 2 - 3)
+        startAngle: -90
+        sweepAngle: 360 * Math.max(0, Math.min(1, ringRoot.pct))
+      }
+    }
   }
 
   component QsChip: Rectangle {
@@ -198,7 +236,7 @@ ShellRoot {
         color: (isPlay && mcBtns.pillBg) ? root.subtleFillHover : "transparent"
         QsText {
           anchors.centerIn: parent
-          text: modelData === "prev" ? "󰒮" : (modelData === "next" ? "󰒭" : ((root.activePlayer && root.activePlayer.playbackState === MprisPlaybackState.Playing) ? "󰏤" : "󰐊"))
+          text: modelData === "prev" ? "󰒮" : (modelData === "next" ? "󰒭" : (root.mediaPlaying ? "󰏤" : "󰐊"))
           color: (!mcBtns.pillBg && parent.isPlay) ? root.color4 : root.fg
           font.pixelSize: parent.isPlay ? mcBtns.playIconSize : mcBtns.iconSize
         }
@@ -211,7 +249,6 @@ ShellRoot {
     id: wmRoot
     property bool activeVideo: false
     property bool activeGif: false
-    property bool active: activeVideo || activeGif
     property bool playing: false
     property string mediaPath: ""
 
@@ -344,10 +381,13 @@ ShellRoot {
 
   property string homeDir: Quickshell.env("HOME")
   property string currentSessionUser: (Quickshell.env("USER") || Quickshell.env("LOGNAME") || "user").toLowerCase()
+  property string niriSocket: Quickshell.env("NIRI_SOCKET")
+  property string hyprSig: Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE")
   property bool isVM: Quickshell.env("QSG_RENDER_LOOP") === "basic"
   property bool isHyprland: Quickshell.env("XDG_CURRENT_DESKTOP") === "Hyprland"
   property bool isGreeterMode: Quickshell.env("QS_GREETER") === "1"
   property bool isInitialLogin: Quickshell.env("QS_START_LOCKED") === "1" || isGreeterMode
+  property bool hasBacklight: false
 
   property bool blurActive: cfgEnableBlur && !isVM
   property bool animActive: cfgEnableAnimations
@@ -408,11 +448,13 @@ ShellRoot {
   property int lastActiveWs: 1
   property string lastWsSignature: ""
   property real mediaProg: 0.0
+  property bool mediaCardOpen: false
   property var overviewWindows: []
 
   property string searchQuery: ""
   property int selectedAppIndex: 0
   property var filteredApps: {
+    if (centerMode !== "launcher") return []
     let all = DesktopEntries.applications.values, q = searchQuery.toLowerCase().trim(), res = []
     for (let i = 0; i < all.length; i++) {
       let a = all[i]
@@ -421,8 +463,10 @@ ShellRoot {
     return res
   }
 
-  property string timeStr: ""
-  property string dateStr: ""
+  SystemClock { id: sysClock; precision: SystemClock.Minutes }
+  property string timeStr: Qt.formatDateTime(sysClock.date, "HH:mm")
+  property string dateStr: Qt.formatDateTime(sysClock.date, "dd MMM")
+  property string lockDateFormatted: Qt.formatDateTime(sysClock.date, "dddd, MMMM d").toUpperCase()
   property string weatherShort: "󰖕 --°C"
   property string weatherDetail: "Fetching weather..."
   property string weatherLoc: "Local Weather"
@@ -439,14 +483,23 @@ ShellRoot {
   property string osdMode: "volume"
   property int brightnessPct: 100
   property int lastBrightnessPct: -1
+  property int lastSentBright: -1
   property var sinkAudio: Pipewire.defaultAudioSink ? Pipewire.defaultAudioSink.audio : null
   property var sourceAudio: Pipewire.defaultAudioSource ? Pipewire.defaultAudioSource.audio : null
   property int outVolPct: sinkAudio ? Math.round(sinkAudio.volume * 100) : 45
   property bool outMuted: sinkAudio ? sinkAudio.muted : false
   property int micVolPct: sourceAudio ? Math.round(sourceAudio.volume * 100) : 100
   property bool micMuted: sourceAudio ? sourceAudio.muted : false
-  property bool isHeadphones: false
-  property bool isHeadsetMic: false
+  property bool isHeadphones: {
+    let s = Pipewire.defaultAudioSink
+    if (!s) return false
+    return /headphone|headset|bluez|earphone|buds/.test(((s.name || "") + " " + (s.description || "") + " " + (s.nickname || "")).toLowerCase())
+  }
+  property bool isHeadsetMic: {
+    let s = Pipewire.defaultAudioSource
+    if (!s) return false
+    return /headset|bluez|buds|headphone/.test(((s.name || "") + " " + (s.description || "") + " " + (s.nickname || "")).toLowerCase())
+  }
 
   property string ethIface: ""
   property bool ethConnected: false
@@ -531,7 +584,6 @@ ShellRoot {
   property bool authBusy: false
   property bool lockPromptActive: false
   property string pendingPassword: ""
-  property string lockDateFormatted: Qt.formatDateTime(new Date(), "dddd, MMMM d").toUpperCase()
   property bool showLiveLockWall: root.animWallpapers && root.cfgLockKeepAnimated && (root.isVideoFile || root.isAnimatedGif)
 
   property string lockWeatherMain: {
@@ -549,6 +601,7 @@ ShellRoot {
     for (let i = 0; i < list.length; i++) if (list[i].playbackState === MprisPlaybackState.Playing) return list[i]
     return list[0]
   }
+  property bool mediaPlaying: activePlayer !== null && activePlayer.playbackState === MprisPlaybackState.Playing
 
   // === INTERNAL HELPERS: UTILITIES & RENDERING ===
 
@@ -575,23 +628,8 @@ ShellRoot {
     let sec = Math.max(0, Math.floor(s || 0)), m = Math.floor(sec / 60), r = sec % 60
     return m + ":" + (r < 10 ? "0" + r : r)
   }
-  function updateClock() {
-    let now = new Date()
-    root.timeStr = Qt.formatDateTime(now, "HH:mm")
-    root.dateStr = Qt.formatDateTime(now, "dd MMM")
-  }
   function saveJsonBool(key, val, extraCmd) {
     runCmd((extraCmd || "") + "sed -i 's/\"" + key + "\": *[a-z]*/\"" + key + "\": " + (val ? "true" : "false") + "/' \"" + root.homeDir + "/.config/quickshell/colors.json\" 2>/dev/null || true")
-  }
-  function paintArc(canvas, pct, strokeCol) {
-    var ctx = canvas.getContext("2d"); ctx.reset()
-    var cx = canvas.width / 2, cy = canvas.height / 2, r = (canvas.width / 2) - 3
-    ctx.lineWidth = 2.6; ctx.lineCap = "round"
-    ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2, false); ctx.strokeStyle = root.subtleFillHover.toString(); ctx.stroke()
-    if (pct > 0.005) {
-      var s = -Math.PI / 2
-      ctx.beginPath(); ctx.arc(cx, cy, r, s, s + Math.PI * 2 * Math.min(1, pct), false); ctx.strokeStyle = strokeCol.toString(); ctx.stroke()
-    }
   }
   function updateCalendar() {
     let startDow = (new Date(root.calYear, root.calMonth, 1).getDay() + 6) % 7
@@ -601,6 +639,11 @@ ShellRoot {
     for (let d = 1; d <= daysInMonth; d++)
       arr.push({ "day": d.toString(), "today": (d === now.getDate() && root.calMonth === now.getMonth() && root.calYear === now.getFullYear()) })
     root.calendarDays = arr
+  }
+  function syncMediaProg() {
+    if (root.activePlayer) {
+      root.mediaProg = (root.activePlayer.length > 0) ? Math.min(1, Math.max(0, root.activePlayer.position / root.activePlayer.length)) : 0.25
+    }
   }
 
   // === INTERNAL HELPERS: SESSION, POWER, APPS & MEDIA ===
@@ -703,9 +746,10 @@ ShellRoot {
 
   function setBrightness(pct, showOsd) {
     let p = Math.max(5, Math.min(100, Math.round(pct)))
+    if (p === root.brightnessPct) return
     root.brightnessPct = p
     if (showOsd) root.triggerOsd("brightness")
-    runCmd("brightnessctl s " + p + "%")
+    brightApplyTimer.restart()
   }
   function setSinkVolume(pct) {
     let p = Math.max(0, Math.min(100, Math.round(pct)))
@@ -792,11 +836,11 @@ ShellRoot {
 
   // === INITIALIZATION, CONFIG WATCHER, IPC & TIMERS ===
 
-  onIsMonitorDpmsOffChanged: { if (!isMonitorDpmsOff) updateClock() }
   onHasBatteryChanged: { if (hasBattery && batHistory.length === 0) batHistory = [batPct] }
+  onMediaCardOpenChanged: { if (mediaCardOpen) syncMediaProg() }
 
   Component.onCompleted: {
-    updateClock(); updateCalendar()
+    updateCalendar()
     if (hasBattery && batHistory.length === 0) batHistory = [batPct]
     initPoll.running = true; fastPoll.running = true
     checkFirstRunNiri()
@@ -862,8 +906,17 @@ ShellRoot {
   Timer { id: wsCollapseTimer; interval: root.cfgBarAutoCloseMs; onTriggered: root.wsExpanded = false }
   Timer { id: autoCloseTimer; interval: root.cfgBarAutoCloseMs; onTriggered: { if ((root.centerMode === "calendar" || root.centerMode === "system") && root.wifiPromptSsid === "") root.closeCenterPill() } }
   Timer { id: popupTimer; interval: 5000; onTriggered: root.popupNotifications = [] }
-  Timer { id: evDebounce; interval: 35; repeat: false; onTriggered: fastPoll.running = true }
+  Timer { id: evDebounce; interval: 50; repeat: false; onTriggered: fastPoll.running = true }
   Timer { id: wallSwitchTimeout; interval: 10000; onTriggered: root.wallSwitching = false }
+  Timer {
+    id: brightApplyTimer; interval: 45; repeat: false
+    onTriggered: {
+      if (root.brightnessPct === root.lastSentBright) return
+      root.lastSentBright = root.brightnessPct
+      root.runCmd("brightnessctl s " + root.brightnessPct + "%")
+    }
+  }
+  Timer { id: nightLightApplyTimer; interval: 80; repeat: false; onTriggered: root.applyNightLight() }
   Timer {
     id: deferPollTimer; interval: 55; repeat: false
     onTriggered: {
@@ -897,20 +950,21 @@ ShellRoot {
   }
   Timer {
     id: mainTimer
-    property bool highFreq: root.isRecording || root.centerMode === "system" || (root.activePlayer !== null && root.activePlayer.playbackState === MprisPlaybackState.Playing)
-    interval: (root.isMonitorDpmsOff && !root.isRecording) ? 60000 : (highFreq ? 1000 : 15000)
+    property bool highFreq: root.isRecording || root.centerMode === "system" || (root.mediaCardOpen && root.mediaPlaying)
+    property bool medFreq: !highFreq && root.mediaPlaying && !root.screenLocked && !root.isMonitorDpmsOff && !(root.cfgPauseOnFullscreen && root.hasActiveFullWindow)
+    interval: (root.isMonitorDpmsOff && !root.isRecording) ? 60000 : (highFreq ? 1000 : (medFreq ? 5000 : (root.animWallpapers ? 15000 : 60000)))
     running: true; repeat: true
     property int tick: 0
     onTriggered: {
-      root.updateClock()
       if (root.isRecording) root.recSeconds++
-      if (root.activePlayer && !root.screenLocked && !root.isMonitorDpmsOff) {
-        root.mediaProg = (root.activePlayer.length > 0) ? Math.min(1, Math.max(0, root.activePlayer.position / root.activePlayer.length)) : 0.25
-      }
+      if (root.activePlayer && !root.screenLocked && !root.isMonitorDpmsOff) root.syncMediaProg()
       if (!root.isMonitorDpmsOff) {
         if (root.centerMode === "system" && tick % 3 === 0) sysPoll.running = true
-        if (root.centerMode === "system" && root.sysSubmenu !== "" && tick % 4 === 0) subPoll.running = true
-        if (root.weatherShort.includes("--") && tick > 0 && tick % (highFreq ? 300 : 20) === 0) weatherProc.running = true
+        if (root.centerMode === "system" && ["net", "bt", "sound", "mic", "display"].indexOf(root.sysSubmenu) >= 0) {
+          let mod = (root.sysSubmenu === "bt") ? 8 : 4
+          if (tick % mod === 0) subPoll.running = true
+        }
+        if (root.weatherShort.includes("--") && tick > 0 && tick % (highFreq ? 300 : (medFreq ? 60 : 5)) === 0) weatherProc.running = true
       }
       if ((root.animWallpapers || root.isMonitorDpmsOff) && (!highFreq || tick % 15 === 0)) fastPoll.running = true
       tick = (tick + 1) % 3600
@@ -934,28 +988,41 @@ ShellRoot {
   IpcHandler { target: "theme"; function reload(): void { colorFile.reload() } }
   IpcHandler { target: "bar"; function toggle(): void { root.barVisible = !root.barVisible } }
 
-  // === SYSTEM POLLERS & EVENT STREAM ===
+  // === SYSTEM POLLERS & EVENT STREAMS ===
 
   Process {
     id: wmStream
-    running: !root.screenLocked
-    command: ["bash", "-c", "
-      if [[ -n \"$NIRI_SOCKET\" ]]; then
-        ( niri msg -j event-stream 2>/dev/null & udevadm monitor -u -s backlight 2>/dev/null & wait ) | grep --line-buffered -E 'Workspace|Window|backlight'
-      elif [[ -n \"$HYPRLAND_INSTANCE_SIGNATURE\" ]] && command -v socat >/dev/null 2>&1; then
-        ( socat -U - \"UNIX-CONNECT:${XDG_RUNTIME_DIR:-/run/user/$UID}/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket2.sock\" 2>/dev/null & udevadm monitor -u -s backlight 2>/dev/null & wait ) | grep --line-buffered -E 'workspace|fullscreen|activewindow|backlight'
-      else
-        while sleep 1.5; do echo tick; done
-      fi
-    "]
-    stdout: SplitParser { onRead: data => evDebounce.restart() }
+    running: !root.screenLocked && (root.niriSocket !== "" || root.hyprSig !== "")
+    command: root.niriSocket !== ""
+      ? ["niri", "msg", "-j", "event-stream"]
+      : ["bash", "-c", "exec socat -U - \"UNIX-CONNECT:${XDG_RUNTIME_DIR:-/run/user/$UID}/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket2.sock\" 2>/dev/null"]
+    stdout: SplitParser {
+      onRead: data => {
+        if (root.niriSocket !== "") {
+          if (data.includes("WorkspaceActivated") || data.includes("WorkspacesChanged") || data.includes("WorkspaceActiveWindowChanged") || data.includes("WindowFocusChanged") || data.includes("WindowClosed") || (root.animWallpapers && data.includes("WindowLayoutsChanged")))
+            evDebounce.restart()
+        } else {
+          if (data.startsWith("workspace") || data.startsWith("createworkspace") || data.startsWith("destroyworkspace") || data.startsWith("activewindow") || (root.animWallpapers && data.startsWith("fullscreen")))
+            evDebounce.restart()
+        }
+      }
+    }
+  }
+
+  Process {
+    id: backlightStream
+    running: root.hasBacklight && !root.screenLocked
+    command: ["udevadm", "monitor", "-u", "-s", "backlight"]
+    stdout: SplitParser {
+      onRead: data => { if (data.includes("backlight")) evDebounce.restart() }
+    }
   }
 
   Process {
     id: initPoll
     command: ["bash", "-c", "
       u=$(awk -F: '$3>=1000 && $3<60000 && $1!=\"nobody\" && $1!=\"greeter\"{printf \"%s,\", tolower($1)}' /etc/passwd)
-      ram_sl=$(udevadm info -e 2>/dev/null | awk -F= '
+      ram_sl=$(udevadm info /sys/devices/virtual/dmi/id 2>/dev/null | awk -F= '
         /MEMORY_ARRAY_NUM_DEVICES=/{tot=$2}
         /MEMORY_DEVICE_[0-9]+_SIZE=/{used++; sz=int($2/1073741824); if(sz>0) s=(s?s\"+\":\"\") sz\"G\"}
         /MEMORY_DEVICE_[0-9]+_TYPE=/ && tp==\"\" && $2!=\"Unknown\"{tp=$2}
@@ -963,9 +1030,10 @@ ShellRoot {
       ')
       [[ -z \"$ram_sl\" ]] && ram_sl=\"1/1 slot (Unified / VM)\"
       has_bat=0; for bd in /sys/class/power_supply/BAT*; do [[ -d \"$bd\" ]] && { has_bat=1; break; }; done
+      has_bl=0; for bl in /sys/class/backlight/*; do [[ -d \"$bl\" ]] && { has_bl=1; break; }; done
       can_hib=0
       grep -qw disk /sys/power/state 2>/dev/null && grep -qE '(^| )resume=' /proc/cmdline 2>/dev/null && ! grep -qE '(^| )hibernate=no( |$)' /proc/cmdline 2>/dev/null && ! grep -qE '\\[(integrity|confidentiality)\\]' /sys/kernel/security/lockdown 2>/dev/null && can_hib=1
-      printf '%s|%s|%s|%s threads|%s|%d|%d\n' \"$(awk -F': ' '/model name/{print $2; exit}' /proc/cpuinfo)\" \"$(uname -r)\" \"${u%,}\" \"$(nproc 2>/dev/null || echo 4)\" \"$ram_sl\" \"$has_bat\" \"$can_hib\"
+      printf '%s|%s|%s|%s threads|%s|%d|%d|%d\n' \"$(awk -F': ' '/model name/{print $2; exit}' /proc/cpuinfo)\" \"$(uname -r)\" \"${u%,}\" \"$(nproc 2>/dev/null || echo 4)\" \"$ram_sl\" \"$has_bat\" \"$can_hib\" \"$has_bl\"
     "]
     stdout: SplitParser {
       onRead: data => {
@@ -983,6 +1051,7 @@ ShellRoot {
         if (p.length >= 5) root.ramSlotsInfo = p[4]
         if (p.length >= 6) root.hasBattery = (p[5] === "1")
         if (p.length >= 7) root.canHibernate = (p[6] === "1")
+        if (p.length >= 8) root.hasBacklight = (p[7] === "1")
         root.audioReady = true
       }
     }
@@ -1083,12 +1152,19 @@ ShellRoot {
       elif [[ -n \"$HYPRLAND_INSTANCE_SIGNATURE\" ]]; then
         act=$(hyprctl activeworkspace -j 2>/dev/null | awk -F': ' '/\"id\":/{gsub(/,/,\"\",$2);print $2;exit}')
         occ_l=$(hyprctl workspaces -j 2>/dev/null | awk 'BEGIN{RS=\"}\"}/\"windows\": *[1-9]/{match($0,/\"id\": *[0-9]+/);print substr($0,RSTART+5,RLENGTH-5)}')
-        ws=\"\"; for i in 1 2 3 4 5; do a=0; [[ \"$i\" == \"$act\" ]] && a=1; o=0; echo \"$occ_l\" | grep -qx \"$i\" && o=1; ws+=\"$i:$a:$o \"; done
+        max_ws=5
+        for w in $act $occ_l; do (( w > max_ws && w <= 10 )) && max_ws=$w; done
+        ws=\"\"; for ((i=1; i<=max_ws; i++)); do a=0; [[ \"$i\" == \"$act\" ]] && a=1; o=0; echo \"$occ_l\" | grep -qx \"$i\" && o=1; ws+=\"$i:$a:$o \"; done
         [[ \"$QS_ANIM\" == \"1\" ]] && hyprctl activewindow -j 2>/dev/null | grep -qE '\"fullscreen\": *(1|2|true)' && fs=1
       fi
       if [[ \"$QS_ANIM\" == \"1\" || \"$QS_DPMS\" == \"1\" ]]; then
         conn=0; on_c=0
         for cd in /sys/class/drm/card*-*; do
+          base=\"${cd##*/}\"; card=\"${base%%-*}\"
+          rstat=\"\"; bv=\"1\"
+          [[ -r \"/sys/class/drm/$card/device/power/runtime_status\" ]] && read -r rstat < \"/sys/class/drm/$card/device/power/runtime_status\" 2>/dev/null || true
+          [[ -r \"/sys/class/drm/$card/device/boot_vga\" ]] && read -r bv < \"/sys/class/drm/$card/device/boot_vga\" 2>/dev/null || true
+          [[ \"$rstat\" == \"suspended\" && \"$bv\" == \"0\" ]] && continue
           [[ -r \"$cd/status\" && -r \"$cd/dpms\" ]] || continue
           read -r st < \"$cd/status\" 2>/dev/null || continue
           [[ \"$st\" == \"connected\" ]] || continue
@@ -1106,7 +1182,7 @@ ShellRoot {
         if (p.length < 2) return
         let b = parseInt(p[0]) || 100
         if (root.lastBrightnessPct !== -1 && b !== root.lastBrightnessPct) root.triggerOsd("brightness")
-        root.brightnessPct = b; root.lastBrightnessPct = b
+        root.brightnessPct = b; root.lastBrightnessPct = b; root.lastSentBright = b
 
         let wsRaw = p[1].trim(), items = wsRaw.split(/\s+/), list = [], cur = root.lastActiveWs
         for (let i = 0; i < items.length; i++) {
@@ -1149,23 +1225,19 @@ ShellRoot {
         if rfkill list bluetooth 2>/dev/null | grep -q 'Soft blocked: yes' || ! bluetoothctl show 2>/dev/null | grep -q 'Powered: yes'; then bt_en=0; bt_name=\"Off\"
         else bt_en=1; bt_c=$(bluetoothctl info 2>/dev/null | awk -F': ' '/Name:/{print $2; exit}'); bt_name=\"${bt_c:-On}\"; fi
       fi
-      hp=0; hmic=0
-      [[ \"$(wpctl inspect @DEFAULT_AUDIO_SINK@ 2>/dev/null | tr '[:upper:]' '[:lower:]')\" =~ (headphone|headset|bluez|earphone|buds) ]] && hp=1
-      [[ \"$(wpctl inspect @DEFAULT_AUDIO_SOURCE@ 2>/dev/null | tr '[:upper:]' '[:lower:]')\" =~ (headset|bluez|buds|headphone) ]] && hmic=1
       d_root=$(df -h / | awk 'NR==2{gsub(/%/,\"\",$5); printf \"%s / %s|%d\", $3, $2, $5}')
       d_sec=$(df -h | awk '$6 ~ /^\\/media\\//{printf \"%s: %s / %s (%s)\", $6, $3, $2, $5; exit}')
-      printf '%s|%d|%s|%d|%s|%s|%d|%d|%s|%d|%d|%s|%s|%s\n' \"${e_dev:-}\" \"$e_on\" \"$e_ip\" \"$w_hw\" \"${w_rad:-disabled}\" \"$net\" \"$bt_hw\" \"$bt_en\" \"$bt_name\" \"$hp\" \"$hmic\" \"$d_root\" \"${d_sec:-No secondary drive}\" \"$(uptime -p 2>/dev/null | sed 's/^up //')\"
+      printf '%s|%d|%s|%d|%s|%s|%d|%d|%s|%s|%s|%s\n' \"${e_dev:-}\" \"$e_on\" \"$e_ip\" \"$w_hw\" \"${w_rad:-disabled}\" \"$net\" \"$bt_hw\" \"$bt_en\" \"$bt_name\" \"$d_root\" \"${d_sec:-No secondary drive}\" \"$(uptime -p 2>/dev/null | sed 's/^up //')\"
     "]
     stdout: SplitParser {
       onRead: data => {
         let p = data.trim().split("|")
-        if (p.length >= 15) {
+        if (p.length >= 13) {
           root.ethIface = p[0]; root.ethConnected = (p[1] === "1"); root.ethIp = p[2]
           root.hasWifiHw = (p[3] === "1"); root.wifiEnabled = (p[4] === "enabled") && root.hasWifiHw; root.netName = p[5]
           root.hasBtAdapter = (p[6] === "1"); root.btEnabled = (p[7] === "1"); root.btName = p[8]
-          root.isHeadphones = (p[9] === "1"); root.isHeadsetMic = (p[10] === "1")
-          root.diskRootInfo = p[11]; root.diskRootPct = parseInt(p[12]) || 0
-          root.diskSecInfo = p[13]; root.uptimeStr = p[14]
+          root.diskRootInfo = p[9]; root.diskRootPct = parseInt(p[10]) || 0
+          root.diskSecInfo = p[11]; root.uptimeStr = p[12]
         }
       }
     }
@@ -1230,26 +1302,44 @@ ShellRoot {
 
   Process {
     id: weatherProc
-    command: ["bash", "-c", "
-      raw=$(curl -s --max-time 5 'wttr.in/?format=%C~%t~%f~%w~%h~%p~%u~%P~%l' || true)
-      IFS='~' read -r cond temp feels wind hum precip uv press loc <<< \"$raw\"
-      [[ -z \"$temp\" || \"$raw\" == *Unknown* ]] && exit 0
-      lc=\"${cond,,}\"; icon=\"󰖕\"
-      if [[ \"$lc\" =~ (sun|clear) ]]; then icon=\"󰖙\"
-      elif [[ \"$lc\" =~ (partly) ]]; then icon=\"󰖕\"
-      elif [[ \"$lc\" =~ (cloud|overcast) ]]; then icon=\"󰖐\"
-      elif [[ \"$lc\" =~ (rain|drizzle|shower) ]]; then icon=\"󰖗\"
-      elif [[ \"$lc\" =~ (thunder|storm) ]]; then icon=\"󰖓\"
-      elif [[ \"$lc\" =~ (snow|sleet|ice|blizzard) ]]; then icon=\"󰖘\"
-      elif [[ \"$lc\" =~ (fog|mist|haze) ]]; then icon=\"󰖑\"; fi
-      fc=$(curl -s --max-time 5 'wttr.in/?format=j1' 2>/dev/null | awk -F'\"' '
-        /\"date\":/ && d<3 { d++; dt[d]=$4 }
-        /\"maxtempC\":/ && mx<3 { mx++; maxc[mx]=$4 }
-        /\"mintempC\":/ && mn<3 { mn++; minc[mn]=$4 }
-        END { for(i=1;i<=d;i++) printf \"%s^+%s°C / +%s°C;\", (i==1?\"Today\":(i==2?\"Tomorrow\":dt[i])), minc[i], maxc[i] }
-      ' || true)
-      printf '%s %s|%s • Temp: %s (Feels %s) • Wind: %s • Hum: %s|%s|%s|%s|%s • UV %s|%s|%s\n' \"$icon\" \"$temp\" \"$cond\" \"$temp\" \"$feels\" \"$wind\" \"$hum\" \"${loc%%,*}\" \"$wind\" \"$hum\" \"${precip:-0.0mm}\" \"${uv:-0}\" \"${press:-1013hPa}\" \"$fc\"
-    "]
+    command: ["python3", "-c", "
+import json, urllib.request
+try:
+    req = urllib.request.Request('https://wttr.in/?format=j1', headers={'User-Agent': 'curl/8.0'})
+    with urllib.request.urlopen(req, timeout=6) as r:
+        d = json.loads(r.read().decode('utf-8', 'ignore'))
+    cc = d['current_condition'][0]
+    cond = cc['weatherDesc'][0]['value']
+    lc = cond.lower()
+    icon = '󰖕'
+    if 'sun' in lc or 'clear' in lc: icon = '󰖙'
+    elif 'partly' in lc: icon = '󰖕'
+    elif 'cloud' in lc or 'overcast' in lc: icon = '󰖐'
+    elif 'rain' in lc or 'drizzle' in lc or 'shower' in lc: icon = '󰖗'
+    elif 'thunder' in lc or 'storm' in lc: icon = '󰖓'
+    elif 'snow' in lc or 'sleet' in lc or 'ice' in lc or 'blizzard' in lc: icon = '󰖘'
+    elif 'fog' in lc or 'mist' in lc or 'haze' in lc: icon = '󰖑'
+    def ft(v):
+        n = int(float(v))
+        return ('+' if n > 0 else '') + str(n) + '°C'
+    temp = ft(cc['temp_C'])
+    feels = ft(cc['FeelsLikeC'])
+    wind = cc.get('windspeedKmph', '--') + ' km/h'
+    hum = cc.get('humidity', '--') + '%'
+    precip = cc.get('precipMM', '0.0') + ' mm'
+    uv = cc.get('uvIndex', '0')
+    press = cc.get('pressure', '1013') + ' hPa'
+    loc = 'Local Area'
+    try: loc = d['nearest_area'][0]['areaName'][0]['value']
+    except Exception: pass
+    fc = []
+    for i, w in enumerate(d.get('weather', [])[:3]):
+        lbl = 'Today' if i == 0 else ('Tomorrow' if i == 1 else w.get('date', ''))
+        fc.append(lbl + '^' + ft(w['mintempC']) + ' / ' + ft(w['maxtempC']) + ';')
+    print(icon + ' ' + temp + '|' + cond + ' • Temp: ' + temp + ' (Feels ' + feels + ') • Wind: ' + wind + ' • Hum: ' + hum + '|' + loc + '|' + wind + '|' + hum + '|' + precip + ' • UV ' + uv + '|' + press + '|' + ''.join(fc))
+except Exception:
+    pass
+"]
     stdout: SplitParser {
       onRead: data => {
         let p = data.trim().split("|")
@@ -1270,15 +1360,18 @@ ShellRoot {
   Variants {
     model: Quickshell.screens
     PanelWindow {
+      id: backdropWin
       required property var modelData
       screen: modelData; visible: !root.isHyprland && root.wallSurfaceReady
       WlrLayershell.layer: WlrLayer.Background; WlrLayershell.namespace: "wallpaper-backdrop"
       WlrLayershell.exclusionMode: ExclusionMode.Ignore
       anchors { top: true; bottom: true; left: true; right: true }
       color: root.bg
+      property int maxTex: root.blurActive ? 960 : Math.max(1920, Math.round(Math.max(screen.width, screen.height) * Math.max(1, devicePixelRatio)))
 
       Image {
         id: backdropWall; anchors.fill: parent; clip: true; source: root.staticWallSource
+        sourceSize: Qt.size(backdropWin.maxTex, backdropWin.maxTex)
         fillMode: Image.PreserveAspectCrop; asynchronous: true; cache: true; visible: !root.blurActive
       }
       MultiEffect {
@@ -1302,6 +1395,13 @@ ShellRoot {
       WlrLayershell.exclusionMode: ExclusionMode.Ignore
       anchors { top: true; bottom: true; left: true; right: true }
       color: root.bg
+
+      property bool isPrimaryScreen: modelData === Quickshell.screens[0]
+      property string effTrans: (!isPrimaryScreen && root.cfgWallpaperTransition === "swarm") ? "crossfade" : root.cfgWallpaperTransition
+      property int maxTex: Math.max(1920, Math.round(Math.max(screen.width, screen.height) * Math.max(1, devicePixelRatio)))
+      property bool desktopMediaActive: !root.screenLocked && !(root.cfgPauseOnScreenOff && root.isMonitorDpmsOff)
+        && (root.liveMediaIsVideo || root.liveMediaIsGif) && root.liveMediaPath !== ""
+        && (root.wallTransitionActive ? root.prevWasLive : root.shouldPlayAnimation)
 
       property string lastGeom: ""
       function checkGeom() {
@@ -1328,15 +1428,16 @@ ShellRoot {
         Image {
           id: baseStaticWall; anchors.fill: parent; clip: true
           source: root.staticWallSource
+          sourceSize: Qt.size(wallWin.maxTex, wallWin.maxTex)
           fillMode: Image.PreserveAspectCrop; asynchronous: true; cache: true; smooth: true
         }
 
         Item {
           id: topMediaLayer; anchors.fill: parent
-          visible: desktopMedia.playing || root.wallTransitionActive
-          opacity: (root.wallTransitionActive && root.cfgWallpaperTransition !== "swarm") ? (1.0 - transLoader.progVal) : 1.0
-          scale: (root.wallTransitionActive && root.cfgWallpaperTransition === "zoom") ? (1.0 + transLoader.progVal * 0.08) : 1.0
-          layer.enabled: root.wallTransitionActive && root.cfgWallpaperTransition === "swarm" && transLoader.maskItem !== null
+          visible: wallWin.desktopMediaActive || root.wallTransitionActive
+          opacity: (root.wallTransitionActive && wallWin.effTrans !== "swarm") ? (1.0 - transLoader.progVal) : 1.0
+          scale: (root.wallTransitionActive && wallWin.effTrans === "zoom") ? (1.0 + transLoader.progVal * 0.08) : 1.0
+          layer.enabled: root.wallTransitionActive && wallWin.effTrans === "swarm" && transLoader.maskItem !== null
           layer.smooth: true
           layer.effect: MultiEffect {
             maskEnabled: true
@@ -1345,18 +1446,22 @@ ShellRoot {
           }
 
           Image {
-            anchors.fill: parent
+            anchors.fill: parent; clip: true
             visible: root.wallTransitionActive && root.prevWallSource !== ""
             source: root.wallTransitionActive ? root.prevWallSource : ""
+            sourceSize: Qt.size(wallWin.maxTex, wallWin.maxTex)
             fillMode: Image.PreserveAspectCrop; asynchronous: false; cache: false
           }
-          QsWallMedia {
-            id: desktopMedia; anchors.fill: parent
-            activeVideo: root.liveMediaIsVideo
-            activeGif: root.liveMediaIsGif
-            playing: !root.screenLocked && !(root.cfgPauseOnScreenOff && root.isMonitorDpmsOff)
-                     && (root.wallTransitionActive ? root.prevWasLive : root.shouldPlayAnimation)
-            mediaPath: root.liveMediaPath
+          Loader {
+            anchors.fill: parent
+            active: wallWin.desktopMediaActive
+            sourceComponent: QsWallMedia {
+              anchors.fill: parent
+              activeVideo: root.liveMediaIsVideo
+              activeGif: root.liveMediaIsGif
+              playing: true
+              mediaPath: root.liveMediaPath
+            }
           }
         }
 
@@ -1371,7 +1476,7 @@ ShellRoot {
             property real prog: 0.0
             property int fgw: 360
             property int fgh: 202
-            property int sw: root.isVM ? 480 : 640
+            property int sw: (root.isVM || (root.hasBattery && !root.batCharging)) ? 480 : 640
             property int sh: Math.max(240, Math.min(440, Math.round(sw * (height > 0 ? height : 900) / Math.max(1, width > 0 ? width : 1440))))
             property int numInB: 120
             property int numOutB: 180
@@ -1538,7 +1643,7 @@ ShellRoot {
               for (var i0 = 0; i0 < numInB; i0++) inB[i0] = []
               for (var o0 = 0; o0 < numOutB; o0++) outB[o0] = []
 
-              var nx = root.isVM ? 230 : 300
+              var nx = (root.isVM || (root.hasBattery && !root.batCharging)) ? 230 : 300
               var ny = Math.max(120, Math.round(nx * sh / sw))
               var stepX = sw / nx, stepY = sh / ny
               fillSz = Math.max(stepX, stepY) * 1.28
@@ -1600,7 +1705,7 @@ ShellRoot {
 
             Canvas {
               id: oldMaskCanvas; width: transRoot.sw; height: transRoot.sh
-              visible: false; layer.enabled: root.cfgWallpaperTransition === "swarm"; layer.smooth: true
+              visible: false; layer.enabled: wallWin.effTrans === "swarm"; layer.smooth: true
               onPaint: {
                 var ctx = getContext("2d")
                 if (!transRoot.mapReady || !transRoot.maskCleared) {
@@ -1661,7 +1766,7 @@ ShellRoot {
 
             Canvas {
               id: outlineCanvas; anchors.fill: parent
-              visible: root.cfgWallpaperTransition === "swarm" && transRoot.prog < 0.70
+              visible: wallWin.effTrans === "swarm" && transRoot.prog < 0.70
               opacity: transRoot.prog < 0.54 ? 1.0 : Math.max(0.0, 1.0 - (transRoot.prog - 0.54) / 0.16)
               onPaint: {
                 var ctx = getContext("2d"); ctx.reset()
@@ -1684,7 +1789,7 @@ ShellRoot {
             }
             Timer { interval: 3000; running: !transRoot.started; repeat: false; onTriggered: root.finishWallTransition() }
             onProgChanged: {
-              if (root.cfgWallpaperTransition === "swarm") {
+              if (wallWin.effTrans === "swarm") {
                 if (transRoot.prog >= 0.20) oldMaskCanvas.requestPaint()
                 if (!transRoot.outlineFinished) outlineCanvas.requestPaint()
               }
@@ -1694,7 +1799,7 @@ ShellRoot {
               if (baseStaticWall.status === Image.Error) { root.finishWallTransition(); return }
               if (baseStaticWall.status === Image.Ready) {
                 started = true
-                if (root.cfgWallpaperTransition === "swarm") { buildSilhouetteMap(); oldMaskCanvas.requestPaint(); outlineCanvas.requestPaint() }
+                if (wallWin.effTrans === "swarm") { buildSilhouetteMap(); oldMaskCanvas.requestPaint(); outlineCanvas.requestPaint() }
                 swarmAnim.start()
               }
             }
@@ -1747,7 +1852,7 @@ ShellRoot {
       WlrLayershell.keyboardFocus: (root.centerMode === "launcher" || root.wifiPromptSsid !== "") ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
       anchors { top: true }
       margins.top: 8
-      implicitWidth: 1080
+      implicitWidth: Math.min(1080, screen.width)
       implicitHeight: panelExpanded ? 540 : 48
       color: "transparent"
 
@@ -1785,12 +1890,12 @@ ShellRoot {
         clip: true
         Behavior on width { NumberAnimation { duration: root.animMs; easing.type: root.cfgIslandEasing } }
         Behavior on height { NumberAnimation { duration: root.animMs; easing.type: root.cfgIslandEasing } }
-        HoverHandler { id: leftHover; onHoveredChanged: { if (hovered) { hoverPreviewTimer.stop(); centerPill.hoverPreviewReady = false } } }
-
-        Connections {
-          target: root
-          function onMediaProgChanged() { if (leftPill.showMediaCompact) mediaArcCanvas.requestPaint() }
-          function onColor4Changed() { if (leftPill.showMediaCompact) mediaArcCanvas.requestPaint() }
+        HoverHandler {
+          id: leftHover
+          onHoveredChanged: {
+            root.mediaCardOpen = hovered && leftPill.hasMedia && !root.wsExpanded
+            if (hovered) { hoverPreviewTimer.stop(); centerPill.hoverPreviewReady = false }
+          }
         }
 
         MouseArea {
@@ -1805,8 +1910,7 @@ ShellRoot {
 
         Item {
           anchors.fill: parent; visible: leftPill.showMediaCompact
-          onVisibleChanged: { if (visible) mediaArcCanvas.requestPaint() }
-          Canvas { id: mediaArcCanvas; anchors.fill: parent; onPaint: root.paintArc(mediaArcCanvas, root.mediaProg, root.color4) }
+          QsRing { anchors.fill: parent; pct: root.mediaProg; strokeCol: root.color4 }
           Rectangle {
             anchors.centerIn: parent; width: 26; height: 26; radius: 13; color: root.color0; clip: true
             Image { anchors.fill: parent; source: (root.activePlayer && root.activePlayer.trackArtUrl) ? root.activePlayer.trackArtUrl : ""; fillMode: Image.PreserveAspectCrop; visible: source != "" }
@@ -2124,7 +2228,7 @@ ShellRoot {
             QsText { text: root.overviewWindows.length + " open"; color: root.color8; font.pixelSize: 11 }
           }
           ListView {
-            Layout.fillWidth: true; Layout.fillHeight: true; clip: true; spacing: 6; model: root.overviewWindows
+            Layout.fillWidth: true; Layout.fillHeight: true; clip: true; spacing: 6; model: centerPill.isOverviewOpen ? root.overviewWindows : []
             QsText { anchors.centerIn: parent; visible: root.overviewWindows.length === 0; text: "No open windows in workspaces"; color: root.color8 }
             delegate: QsTile {
               required property var modelData
@@ -2259,7 +2363,7 @@ ShellRoot {
                   else if (modelData === "sound") root.setSinkVolume(cl * 100)
                   else root.setSourceVolume(cl * 100)
                 }
-                onIconClicked: btn => { if (btn === Qt.RightButton) root.openSubmenu(modelData); else if (modelData === "display") { root.nightLightOn = !root.nightLightOn; root.applyNightLight() } else if (modelData === "sound") root.toggleSinkMute(); else root.toggleSourceMute() }
+                onIconClicked: btn => { if (btn === Qt.RightButton) root.openSubmenu(modelData); else if (modelData === "display") { root.nightLightOn = !root.nightLightOn; nightLightApplyTimer.stop(); root.applyNightLight() } else if (modelData === "sound") root.toggleSinkMute(); else root.toggleSourceMute() }
                 onBarPressed: (btn, r) => { if (btn === Qt.RightButton || r < 0) { if (root.sysSubmenu === "") root.openSubmenu(modelData) } else setRatio(r) }
                 onBarMoved: r => setRatio(r)
               }
@@ -2341,7 +2445,7 @@ ShellRoot {
               }
             }
 
-           // Display Submenu
+            // Display Submenu
             ColumnLayout {
               visible: root.sysSubmenu === "display"; Layout.fillWidth: true; spacing: 8
               Flickable {
@@ -2386,7 +2490,6 @@ ShellRoot {
                                 onClicked: {
                                   root.runCmd(root.isHyprland ? ("hyprctl keyword monitor " + monCard.modelData.name + "," + monCard.modelData.curMode + ",auto," + scaleChip.modelData) : ("niri msg output " + root.shQuote(monCard.modelData.name) + " scale " + scaleChip.modelData))
                                   root.scheduleWallRefresh(); deferPollTimer.restart()
-                                  deferPollTimer.restart()
                                 }
                               }
                             }
@@ -2446,8 +2549,13 @@ ShellRoot {
                 interactive: true; icon: "󰖔"; label: root.nightLightOn ? "Night Light • Active" : "Night Light • Off"
                 pct: Math.round(((root.nightLightTemp - 2500) / 3500.0) * 100); rightText: root.nightLightTemp + " K"
                 accentCol: root.nightLightOn ? root.color2 : root.color8; iconBg: root.nightLightOn ? root.color2 : root.subtleFill; iconFg: root.nightLightOn ? root.bg : root.fg
-                function setKelvin(r) { if (r < 0) return; root.nightLightTemp = Math.round((2500 + Math.max(0, Math.min(1, r)) * 3500) / 100) * 100; if (!root.nightLightOn) root.nightLightOn = true; root.applyNightLight() }
-                onIconClicked: { root.nightLightOn = !root.nightLightOn; root.applyNightLight() }
+                function setKelvin(r) {
+                  if (r < 0) return
+                  let k = Math.round((2500 + Math.max(0, Math.min(1, r)) * 3500) / 100) * 100
+                  if (k === root.nightLightTemp && root.nightLightOn) return
+                  root.nightLightTemp = k; root.nightLightOn = true; nightLightApplyTimer.restart()
+                }
+                onIconClicked: { root.nightLightOn = !root.nightLightOn; nightLightApplyTimer.stop(); root.applyNightLight() }
                 onBarPressed: (btn, r) => setKelvin(r); onBarMoved: r => setKelvin(r)
               }
             }
@@ -2575,7 +2683,7 @@ ShellRoot {
               }
 
               Repeater {
-                model: wirelessCol.devList
+                model: wirelessCol.visible ? wirelessCol.devList : []
                 Rectangle {
                   required property var modelData
                   property bool isExpanded: root.expandedDevInfo === modelData.id
@@ -2649,17 +2757,8 @@ ShellRoot {
         width: 40; height: 40; radius: 20; color: root.withAlpha(root.bg, root.panelAlpha)
         property real arcPct: root.osdMode === "brightness" ? (root.brightnessPct / 100.0) : (root.osdMode === "mic" ? (root.micMuted ? 0 : root.micVolPct / 100.0) : (root.outMuted ? 0 : root.outVolPct / 100.0))
         property string centerIcon: root.osdMode === "brightness" ? "󰃠" : (root.osdMode === "mic" ? (root.micMuted ? (root.isHeadsetMic ? "󰋐" : "󰍭") : (root.isHeadsetMic ? "󰋎" : "󰍬")) : (root.outMuted ? (root.isHeadphones ? "󰟎" : "󰖁") : (root.isHeadphones ? "󰋋" : "󰕾")))
-        onArcPctChanged: osdCanvas.requestPaint()
-        onCenterIconChanged: osdCanvas.requestPaint()
 
-        Connections {
-          target: root
-          function onColor4Changed() { osdCanvas.requestPaint() }
-          function onColor2Changed() { osdCanvas.requestPaint() }
-          function onColor3Changed() { osdCanvas.requestPaint() }
-        }
-
-        Canvas { id: osdCanvas; anchors.fill: parent; onPaint: root.paintArc(osdCanvas, rightOsdPill.arcPct, root.osdMode === "mic" ? root.color2 : (root.osdMode === "brightness" ? root.color3 : root.color4)) }
+        QsRing { anchors.fill: parent; pct: rightOsdPill.arcPct; strokeCol: root.osdMode === "mic" ? root.color2 : (root.osdMode === "brightness" ? root.color3 : root.color4) }
         QsText { anchors.centerIn: parent; text: rightOsdPill.centerIcon; color: ((root.osdMode === "volume" && root.outMuted) || (root.osdMode === "mic" && root.micMuted)) ? root.color1 : root.fg; font.pixelSize: 15; font.bold: true }
         MouseArea {
           anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton
@@ -2735,10 +2834,11 @@ ShellRoot {
     PanelWindow {
       id: lockWin
       required property var modelData
+      property bool isPrimaryLock: modelData === Quickshell.screens[0]
       screen: modelData; visible: root.screenLocked
       WlrLayershell.layer: WlrLayer.Overlay; WlrLayershell.namespace: "lockscreen"
       WlrLayershell.exclusionMode: ExclusionMode.Ignore
-      WlrLayershell.keyboardFocus: root.screenLocked ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+      WlrLayershell.keyboardFocus: root.screenLocked ? (isPrimaryLock ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.OnDemand) : WlrKeyboardFocus.None
       anchors { top: true; bottom: true; left: true; right: true }
       color: root.bg
 
@@ -2746,18 +2846,30 @@ ShellRoot {
         anchors.fill: parent
         active: root.screenLocked
         sourceComponent: Item {
+          id: lockBody
           anchors.fill: parent
+          property int focusTries: 0
+          property int lockTex: (!root.showLiveLockWall && root.blurActive && root.cfgLockBlurMax > 0)
+            ? 960
+            : Math.max(1920, Math.round(Math.max(lockWin.screen.width, lockWin.screen.height) * Math.max(1, lockWin.devicePixelRatio)))
 
           Component.onCompleted: {
             root.isMonitorDpmsOff = false; root.lockPromptActive = false; root.authError = false
-            root.lockDateFormatted = Qt.formatDateTime(new Date(), "dddd, MMMM d").toUpperCase()
-            pwLockInput.text = ""; pwLockInput.forceActiveFocus()
+            lockBody.focusTries = 0
+            pwLockInput.text = ""
+            if (lockWin.isPrimaryLock) pwLockInput.forceActiveFocus()
           }
-          Timer { interval: 250; running: !pwLockInput.activeFocus; repeat: true; onTriggered: pwLockInput.forceActiveFocus() }
+          Timer {
+            interval: 250
+            running: lockWin.isPrimaryLock && !pwLockInput.activeFocus && lockBody.focusTries < 6
+            repeat: true
+            onTriggered: { lockBody.focusTries++; pwLockInput.forceActiveFocus() }
+          }
           HoverHandler { onPointChanged: { if (root.isMonitorDpmsOff) root.isMonitorDpmsOff = false } }
 
           Image {
-            id: lockWall; anchors.fill: parent; source: root.staticWallSource
+            id: lockWall; anchors.fill: parent; clip: true; source: root.staticWallSource
+            sourceSize: Qt.size(lockBody.lockTex, lockBody.lockTex)
             fillMode: Image.PreserveAspectCrop; asynchronous: true; cache: true
             visible: root.showLiveLockWall || !root.blurActive || root.cfgLockBlurMax <= 0
           }
@@ -2768,11 +2880,11 @@ ShellRoot {
           }
           Loader {
             anchors.fill: parent
-            active: root.showLiveLockWall && root.wallpaperPath !== ""
+            active: root.showLiveLockWall && root.wallpaperPath !== "" && !root.isMonitorDpmsOff
             sourceComponent: QsWallMedia {
               anchors.fill: parent
               activeVideo: root.isVideoFile; activeGif: root.isAnimatedGif
-              playing: !root.isMonitorDpmsOff; mediaPath: root.wallpaperPath
+              playing: true; mediaPath: root.wallpaperPath
             }
           }
 
