@@ -90,6 +90,44 @@ ShellRoot {
     }
   }
 
+  component QsPromptBox: Rectangle {
+    id: pbRoot
+    property string title: ""
+    property string placeholder: ""
+    property string actionText: "Apply"
+    property string clearText: ""
+    property bool secret: false
+    signal submitted(string value)
+    signal cleared()
+    signal cancelled()
+
+    Layout.fillWidth: true; implicitHeight: 68; radius: 12
+    color: root.color0; border.width: 1; border.color: root.color4
+
+    function focusInput() { if (!pbInput.activeFocus) pbInput.forceActiveFocus() }
+
+    ColumnLayout {
+      anchors.fill: parent; anchors.margins: 8; spacing: 4
+      QsText { text: pbRoot.title; color: root.color4; font.pixelSize: 11; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
+      RowLayout {
+        Layout.fillWidth: true; spacing: 6
+        Item {
+          Layout.fillWidth: true; implicitHeight: 22
+          QsText { anchors.fill: parent; verticalAlignment: Text.AlignVCenter; visible: pbInput.text === "" && pbRoot.placeholder !== ""; text: pbRoot.placeholder; color: root.color8; font.pixelSize: 11; elide: Text.ElideRight }
+          TextInput {
+            id: pbInput; anchors.fill: parent; verticalAlignment: Text.AlignVCenter
+            color: root.fg; echoMode: pbRoot.secret ? TextInput.Password : TextInput.Normal
+            font.family: "JetBrainsMono Nerd Font"; font.pixelSize: 12; clip: true
+            Keys.onEscapePressed: { text = ""; pbRoot.cancelled() }
+            onAccepted: { let v = text; text = ""; pbRoot.submitted(v) }
+          }
+        }
+        QsChip { visible: pbRoot.clearText !== ""; text: pbRoot.clearText; textCol: root.fg; bgCol: root.subtleFillHover; radius: 6; onChipClicked: { pbInput.text = ""; pbRoot.cleared() } }
+        QsChip { text: pbRoot.actionText; textCol: root.bg; bgCol: root.color4; radius: 6; onChipClicked: { let v = pbInput.text; pbInput.text = ""; pbRoot.submitted(v) } }
+      }
+    }
+  }
+
   component QsTile: Rectangle {
     id: tileRoot
     property string icon: ""
@@ -460,6 +498,9 @@ ShellRoot {
   property string weatherPrecip: "0.0 mm • UV 0"
   property string weatherPress: "1013 hPa"
   property var weatherForecast: []
+  property bool weatherLocPrompt: false
+  property string weatherLocCmd: ""
+  property bool hasTextPrompt: wifiPromptSsid !== "" || weatherLocPrompt
   property int calMonth: (new Date()).getMonth()
   property int calYear: (new Date()).getFullYear()
   property var calendarDays: []
@@ -692,7 +733,15 @@ ShellRoot {
   // === INTERNAL HELPERS: PANEL NAVIGATION & LOCK ===
 
   function clearSubState() {
-    root.wifiPromptSsid = ""; root.expandedResMon = ""; root.showSavedList = false; root.expandedDevInfo = ""
+  root.wifiPromptSsid = ""; root.weatherLocPrompt = false; root.expandedResMon = ""; root.showSavedList = false; root.expandedDevInfo = ""
+  }
+  function applyWeatherLoc(val) {
+    let v = String(val || "").trim()
+    root.weatherLocPrompt = false
+    root.weatherLocCmd = (v === "" || v.toLowerCase() === "auto") ? "AUTO" : ("SET:" + v)
+    root.weatherDetail = "Updating weather..."
+    if (weatherProc.running) weatherProc.running = false
+    weatherProc.running = true
   }
   function closeCenterPill() {
     autoCloseTimer.stop(); clearSubState()
@@ -889,7 +938,7 @@ ShellRoot {
 
   Timer { id: osdTimer; interval: root.cfgBarAutoCloseMs; onTriggered: root.osdMode = "volume" }
   Timer { id: wsCollapseTimer; interval: root.cfgBarAutoCloseMs; onTriggered: root.wsExpanded = false }
-  Timer { id: autoCloseTimer; interval: root.cfgBarAutoCloseMs; onTriggered: { if ((root.centerMode === "calendar" || root.centerMode === "system") && root.wifiPromptSsid === "") root.closeCenterPill() } }
+  Timer { id: autoCloseTimer; interval: root.cfgBarAutoCloseMs; onTriggered: { if ((root.centerMode === "calendar" || root.centerMode === "system") && !root.hasTextPrompt) root.closeCenterPill() } }
   Timer { id: popupTimer; interval: 5000; onTriggered: root.popupNotifications = [] }
   Timer { id: evDebounce; interval: 50; repeat: false; onTriggered: fastPoll.running = true }
   Timer { id: wallSwitchTimeout; interval: 10000; onTriggered: root.wallSwitching = false }
@@ -1287,41 +1336,70 @@ ShellRoot {
 
   Process {
     id: weatherProc
+    environment: ({ "QS_WLOC_CMD": root.weatherLocCmd })
+    onExited: { if (!running) root.weatherLocCmd = "" }
     command: ["python3", "-c", "
-import json, urllib.request
+import json, os, urllib.parse, urllib.request
+def fetch(u, t=7):
+    req = urllib.request.Request(u, headers={'User-Agent': 'Mozilla/5.0'})
+    with urllib.request.urlopen(req, timeout=t) as r:
+        return json.loads(r.read().decode('utf-8', 'ignore'))
+def ft(v):
+    n = int(round(float(v)))
+    return ('+' if n > 0 else '') + str(n) + '°C'
 try:
-    req = urllib.request.Request('https://wttr.in/?format=j1', headers={'User-Agent': 'curl/8.0'})
-    with urllib.request.urlopen(req, timeout=6) as r:
-        d = json.loads(r.read().decode('utf-8', 'ignore'))
-    cc = d['current_condition'][0]
-    cond = cc['weatherDesc'][0]['value']
-    lc = cond.lower()
-    icon = '󰖕'
-    if 'sun' in lc or 'clear' in lc: icon = '󰖙'
-    elif 'partly' in lc: icon = '󰖕'
-    elif 'cloud' in lc or 'overcast' in lc: icon = '󰖐'
-    elif 'rain' in lc or 'drizzle' in lc or 'shower' in lc: icon = '󰖗'
-    elif 'thunder' in lc or 'storm' in lc: icon = '󰖓'
-    elif 'snow' in lc or 'sleet' in lc or 'ice' in lc or 'blizzard' in lc: icon = '󰖘'
-    elif 'fog' in lc or 'mist' in lc or 'haze' in lc: icon = '󰖑'
-    def ft(v):
-        n = int(float(v))
-        return ('+' if n > 0 else '') + str(n) + '°C'
-    temp = ft(cc['temp_C'])
-    feels = ft(cc['FeelsLikeC'])
-    wind = cc.get('windspeedKmph', '--') + ' km/h'
-    hum = cc.get('humidity', '--') + '%'
-    precip = cc.get('precipMM', '0.0') + ' mm'
-    uv = cc.get('uvIndex', '0')
-    press = cc.get('pressure', '1013') + ' hPa'
-    loc = 'Local Area'
-    try: loc = d['nearest_area'][0]['areaName'][0]['value']
-    except Exception: pass
-    fc = []
-    for i, w in enumerate(d.get('weather', [])[:3]):
-        lbl = 'Today' if i == 0 else ('Tomorrow' if i == 1 else w.get('date', ''))
-        fc.append(lbl + '^' + ft(w['mintempC']) + ' / ' + ft(w['maxtempC']) + ';')
-    print(icon + ' ' + temp + '|' + cond + ' • Temp: ' + temp + ' (Feels ' + feels + ') • Wind: ' + wind + ' • Hum: ' + hum + '|' + loc + '|' + wind + '|' + hum + '|' + precip + ' • UV ' + uv + '|' + press + '|' + ''.join(fc))
+    loc_file = os.path.expanduser('~/.config/quickshell/weather.loc')
+    cmd = os.environ.get('QS_WLOC_CMD', '')
+    if cmd == 'AUTO':
+        try: os.remove(loc_file)
+        except OSError: pass
+    elif cmd.startswith('SET:'):
+        os.makedirs(os.path.dirname(loc_file), exist_ok=True)
+        with open(loc_file, 'w', encoding='utf-8') as f: f.write(cmd[4:].strip())
+    custom = ''
+    if os.path.isfile(loc_file):
+        try:
+            with open(loc_file, encoding='utf-8') as f: custom = f.read().strip()
+        except OSError: pass
+    lat = lon = loc = None
+    if custom:
+        for q_try in ([custom, custom.split(',')[0].strip()] if ',' in custom else [custom]):
+            try:
+                res = fetch('https://geocoding-api.open-meteo.com/v1/search?name=' + urllib.parse.quote(q_try) + '&count=1&format=json').get('results') or []
+                if res:
+                    lat, lon, loc = res[0]['latitude'], res[0]['longitude'], res[0]['name']
+                    break
+            except Exception: pass
+    if lat is None:
+        for u in ('https://get.geojs.io/v1/ip/geo.json', 'https://ipwho.is/'):
+            try:
+                g = fetch(u, t=5)
+                if g.get('latitude') is not None and g.get('longitude') is not None:
+                    lat, lon = g['latitude'], g['longitude']
+                    loc = g.get('city') or g.get('region') or 'Local Area'
+                    break
+            except Exception: pass
+    if lat is None: raise SystemExit(0)
+    w = fetch('https://api.open-meteo.com/v1/forecast?latitude=' + str(lat) + '&longitude=' + str(lon) + '&current=temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,weather_code,surface_pressure,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min,uv_index_max&timezone=auto&forecast_days=3')
+    cur, dl = w['current'], w['daily']
+    wc = int(cur.get('weather_code', 0))
+    wmap = {
+        0: ('Clear', '󰖙'), 1: ('Mainly clear', '󰖕'), 2: ('Partly cloudy', '󰖕'), 3: ('Overcast', '󰖐'),
+        45: ('Fog', '󰖑'), 48: ('Rime fog', '󰖑'), 51: ('Light drizzle', '󰖗'), 53: ('Drizzle', '󰖗'), 55: ('Dense drizzle', '󰖗'),
+        61: ('Light rain', '󰖗'), 63: ('Rain', '󰖗'), 65: ('Heavy rain', '󰖗'), 80: ('Rain showers', '󰖗'), 81: ('Rain showers', '󰖗'), 82: ('Heavy showers', '󰖗'),
+        71: ('Light snow', '󰖘'), 73: ('Snow', '󰖘'), 75: ('Heavy snow', '󰖘'), 77: ('Snow grains', '󰖘'), 85: ('Snow showers', '󰖘'), 86: ('Snow showers', '󰖘'),
+        95: ('Thunderstorm', '󰖓'), 96: ('Thunderstorm', '󰖓'), 99: ('Thunderstorm', '󰖓')
+    }
+    cond, icon = wmap.get(wc, ('Cloudy', '󰖕'))
+    t_s, f_s = ft(cur['temperature_2m']), ft(cur['apparent_temperature'])
+    wind = str(int(round(float(cur.get('wind_speed_10m', 0))))) + ' km/h'
+    hum = str(int(round(float(cur.get('relative_humidity_2m', 0))))) + '%'
+    precip = ('%.1f mm' % float(cur.get('precipitation', 0)))
+    uv = str(int(round(float((dl.get('uv_index_max') or [0])[0] or 0))))
+    press = str(int(round(float(cur.get('surface_pressure', 1013))))) + ' hPa'
+    dts, mins, maxs = dl.get('time', []), dl.get('temperature_2m_min', []), dl.get('temperature_2m_max', [])
+    fc = [('Today' if i == 0 else ('Tomorrow' if i == 1 else dts[i])) + '^' + ft(mins[i]) + ' / ' + ft(maxs[i]) + ';' for i in range(min(3, len(dts), len(mins), len(maxs)))]
+    print(icon + ' ' + t_s + '|' + cond + ' • Temp: ' + t_s + ' (Feels ' + f_s + ') • Wind: ' + wind + ' • Hum: ' + hum + '|' + loc + '|' + wind + '|' + hum + '|' + precip + ' • UV ' + uv + '|' + press + '|' + ''.join(fc))
 except Exception:
     pass
 "]
@@ -1834,7 +1912,7 @@ except Exception:
       property bool panelExpanded: root.centerMode !== "none" || centerPill.isHoverPreview || leftPill.showMediaCard
       WlrLayershell.layer: !panelExpanded ? WlrLayer.Top : WlrLayer.Overlay
       WlrLayershell.namespace: "waybar"; WlrLayershell.exclusionMode: ExclusionMode.Ignore
-      WlrLayershell.keyboardFocus: (root.centerMode === "launcher" || root.wifiPromptSsid !== "") ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+      WlrLayershell.keyboardFocus: (root.centerMode === "launcher" || root.hasTextPrompt) ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None 
       anchors { top: true }
       margins.top: 8
       implicitWidth: Math.min(1080, screen.width)
@@ -1844,18 +1922,19 @@ except Exception:
       MouseArea { anchors.fill: parent; enabled: root.centerMode !== "none"; acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton; onClicked: root.closeCenterPill() }
 
       function grabKeyboardNow() {
-        if (root.centerMode === "launcher" && !launcherSearchInput.activeFocus) launcherSearchInput.forceActiveFocus()
-        else if (root.wifiPromptSsid !== "" && !wifiPwField.activeFocus) wifiPwField.forceActiveFocus()
-      }
+      if (root.centerMode === "launcher" && !launcherSearchInput.activeFocus) launcherSearchInput.forceActiveFocus()
+      else if (root.wifiPromptSsid !== "") wifiPromptBox.focusInput()
+      else if (root.weatherLocPrompt) weatherPromptBox.focusInput()
+    }
 
-      Timer { id: focusTimer1; interval: 30; repeat: false; onTriggered: islandWin.grabKeyboardNow() }
-      Timer { id: hoverPreviewTimer; interval: 90; repeat: false; onTriggered: centerPill.hoverPreviewReady = true }
+    Timer { id: focusTimer1; interval: 30; repeat: false; onTriggered: islandWin.grabKeyboardNow() }
+    Timer { id: hoverPreviewTimer; interval: 90; repeat: false; onTriggered: centerPill.hoverPreviewReady = true }
 
-      Connections {
-        target: root
-        function onCenterModeChanged() { if (root.centerMode === "launcher") { launcherSearchInput.text = ""; focusTimer1.restart() } }
-        function onWifiPromptSsidChanged() { if (root.wifiPromptSsid !== "") focusTimer1.restart() }
-      }
+    Connections {
+      target: root
+      function onCenterModeChanged() { if (root.centerMode === "launcher") { launcherSearchInput.text = ""; focusTimer1.restart() } }
+      function onHasTextPromptChanged() { if (root.hasTextPrompt) focusTimer1.restart() }
+    }
 
       // --- Left Pill (Workspaces & Media) ---
       Rectangle {
@@ -1876,10 +1955,10 @@ except Exception:
         Behavior on width { NumberAnimation { duration: root.animMs; easing.type: root.cfgIslandEasing } }
         Behavior on height { NumberAnimation { duration: root.animMs; easing.type: root.cfgIslandEasing } }
         HoverHandler {
-          id: leftHover
+          id: centerHover
           onHoveredChanged: {
-            root.mediaCardOpen = hovered && leftPill.hasMedia && !root.wsExpanded
-            if (hovered) { hoverPreviewTimer.stop(); centerPill.hoverPreviewReady = false }
+            if (hovered) { autoCloseTimer.stop(); if (root.centerMode === "none" && !leftHover.hovered) hoverPreviewTimer.restart() }
+            else { hoverPreviewTimer.stop(); centerPill.hoverPreviewReady = false; if ((root.centerMode === "calendar" || root.centerMode === "system") && !root.hasTextPrompt) autoCloseTimer.restart() }
           }
         }
 
@@ -2037,7 +2116,7 @@ except Exception:
             visible: !centerPill.isLauncherOpen && ((centerPill.isSysOpen && root.sysSubmenu !== "") || (centerPill.isCalOpen && root.calSubmenu !== ""))
             anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10; spacing: 8
 
-            QsChip { text: "‹"; implicitWidth: 24; implicitHeight: 24; fontSize: 14; onChipClicked: { if (centerPill.isCalOpen) root.calSubmenu = ""; else root.openSubmenu("") } }
+            QsChip { text: "‹"; implicitWidth: 24; implicitHeight: 24; fontSize: 14; onChipClicked: { if (centerPill.isCalOpen) { root.calSubmenu = ""; root.weatherLocPrompt = false } else root.openSubmenu("") } }
             QsText {
               Layout.fillWidth: true; font.pixelSize: 13; font.bold: true
               text: centerPill.isCalOpen ? "Weather Forecast" : (({ "net": "Network", "bt": "Bluetooth", "tray": "System Tray Apps", "battery": "Battery Details", "sound": "Audio Output", "mic": "Audio Input", "display": "Display", "rec": "Screen Recorder", "cpu": "System Info", "power": "Power Menu" })[root.sysSubmenu] || "")
@@ -2156,9 +2235,20 @@ except Exception:
             visible: centerPill.isCalOpen && root.calSubmenu === "weather"
             Layout.fillWidth: true; spacing: 8
             QsTile {
-              interactive: false; active: true; accentCol: root.withAlpha(root.color4, 0.22); iconFg: root.color4
-              icon: root.weatherShort.split(" ")[0] || "󰖕"; title: root.weatherLoc + "  •  " + root.weatherShort; sub: root.weatherDetail; subCol: root.color8
-            }
+            active: true; accentCol: root.withAlpha(root.color4, 0.22); iconFg: root.color4
+            icon: root.weatherShort.split(" ")[0] || "󰖕"; title: root.weatherLoc + "  •  " + root.weatherShort; sub: root.weatherDetail; subCol: root.color8
+            rightText: root.weatherLocPrompt ? "Close" : "Edit"
+            onTileClicked: btn => { if (btn === Qt.RightButton) weatherProc.running = true; else root.weatherLocPrompt = !root.weatherLocPrompt }
+            onIconClicked: weatherProc.running = true
+          }
+          QsPromptBox {
+            id: weatherPromptBox
+            visible: root.weatherLocPrompt
+            title: "Location (empty = Auto IP)"; placeholder: "City or town name..."; actionText: "Set"; clearText: "Auto"
+            onCancelled: root.weatherLocPrompt = false
+            onCleared: root.applyWeatherLoc("")
+            onSubmitted: val => root.applyWeatherLoc(val)
+          }
             GridLayout {
               Layout.fillWidth: true; columns: 2; uniformCellWidths: true; rowSpacing: 8; columnSpacing: 8
               Repeater {
@@ -2649,24 +2739,13 @@ except Exception:
                 }
               }
 
-              Rectangle {
-                visible: wirelessCol.isNet && root.wifiPromptSsid !== ""
-                Layout.fillWidth: true; implicitHeight: 70; radius: 12; color: root.color0; border.width: 1; border.color: root.color4
-                ColumnLayout {
-                  anchors.fill: parent; anchors.margins: 8; spacing: 4
-                  QsText { text: "Password for " + root.wifiPromptSsid; color: root.color4; font.pixelSize: 11; font.bold: true }
-                  RowLayout {
-                    Layout.fillWidth: true
-                    TextInput {
-                      id: wifiPwField; Layout.fillWidth: true; color: root.fg; echoMode: TextInput.Password; font.family: "JetBrainsMono Nerd Font"; font.pixelSize: 12
-                      Keys.onEscapePressed: { text = ""; root.wifiPromptSsid = "" }
-                      onAccepted: { root.runCmd("nmcli dev wifi connect " + root.shQuote(root.wifiPromptSsid) + " password " + root.shQuote(text)); text = ""; root.wifiPromptSsid = "" }
-                    }
-                    QsChip { text: "Join"; textCol: root.bg; bgCol: root.color4; radius: 6; onChipClicked: { root.runCmd("nmcli dev wifi connect " + root.shQuote(root.wifiPromptSsid) + " password " + root.shQuote(wifiPwField.text)); wifiPwField.text = ""; root.wifiPromptSsid = "" } }
-                  }
-                }
-              }
-
+              QsPromptBox {
+              id: wifiPromptBox
+              visible: wirelessCol.isNet && root.wifiPromptSsid !== ""
+              title: "Password for " + root.wifiPromptSsid; actionText: "Join"; secret: true
+              onCancelled: root.wifiPromptSsid = ""
+              onSubmitted: val => { root.runCmd("nmcli dev wifi connect " + root.shQuote(root.wifiPromptSsid) + " password " + root.shQuote(val)); root.wifiPromptSsid = ""; deferPollTimer.restart() }
+            }
               Repeater {
                 model: wirelessCol.visible ? wirelessCol.devList : []
                 Rectangle {
