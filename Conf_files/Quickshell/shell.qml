@@ -468,6 +468,7 @@ ShellRoot {
   property var audioSinks: []
   property var audioSources: []
   property var monitorsList: []
+  property string lastDispRaw: ""
   property string expandedResMon: ""
   property bool nightLightOn: false
   property int nightLightTemp: 4000
@@ -1194,9 +1195,9 @@ ShellRoot {
         printf 'SINK:%s\nSRC:%s\n' \"$sinks\" \"$srcs\"
       elif [[ \"$sub\" == \"display\" ]]; then
         if [[ -n \"$NIRI_SOCKET\" ]]; then
-          disp=$(niri msg outputs 2>/dev/null | awk '/^Output /{if(name!=\"\")printf \"%s^%s^%s^%s;\",name,cur,scale,modes; match($0,/\\([^)]+\\)/); name=substr($0,RSTART+1,RLENGTH-2); cur=\"1920x1080@60\"; scale=\"1.0\"; modes=\"\"; mcount=0} /\\(current\\)/{m=$1; sub(/\\..*@/,\"@\",m); cur=m; if(mcount<8){modes=modes (modes==\"\"?\"\":\",\") m; mcount++}} /^[[:space:]]+[0-9]+x[0-9]+@/ && !/\\(current\\)/{if(mcount<8){m=$1; sub(/\\..*@/,\"@\",m); if(index(modes,m)==0){modes=modes (modes==\"\"?\"\":\",\") m; mcount++}}} /Scale:/{scale=$2} END{if(name!=\"\")printf \"%s^%s^%s^%s;\",name,cur,scale,modes}')
+          disp=$(niri msg outputs 2>/dev/null | awk '/^Output /{if(name!=\"\")printf \"%s^%s^%s^%s;\",name,cur,scale,modes; name=$0; sub(/^.*\\(/,\"\",name); sub(/\\)[[:space:]]*$/,\"\",name); cur=\"1920x1080@60\"; scale=\"1.0\"; modes=\"\"; delete seen} /^[[:space:]]+[0-9]+x[0-9]+@/{m=$1; if($0~/\\([^)]*current[^)]*\\)/) cur=m; if(!(m in seen)){seen[m]=1; modes=modes (modes==\"\"?\"\":\",\") m}} /Scale:/{scale=$2} END{if(name!=\"\")printf \"%s^%s^%s^%s;\",name,cur,scale,modes}')
         elif [[ -n \"$HYPRLAND_INSTANCE_SIGNATURE\" ]]; then
-          disp=$(hyprctl monitors 2>/dev/null | awk '/^Monitor /{if(name!=\"\")printf \"%s^%s^%s^%s;\",name,cur,scale,modes; name=$2; cur=\"1920x1080@60\"; scale=\"1.0\"; modes=\"\"} /^[[:space:]]+[0-9]+x[0-9]+@/{m=$1; sub(/\\..*$/,\"\",m); cur=m} /^[[:space:]]+scale:/{scale=$2} /availableModes:/{for(i=2;i<=NF&&i<=9;i++){m=$i; sub(/\\..*Hz/,\"\",m); sub(/Hz/,\"\",m); modes=modes (modes==\"\"?\"\":\",\") m}} END{if(name!=\"\")printf \"%s^%s^%s^%s;\",name,cur,scale,modes}')
+          disp=$(hyprctl monitors 2>/dev/null | awk '/^Monitor /{if(name!=\"\")printf \"%s^%s^%s^%s;\",name,cur,scale,modes; name=$2; cur=\"1920x1080@60.00\"; scale=\"1.0\"; modes=\"\"; delete seen} /^[[:space:]]+[0-9]+x[0-9]+@/{split($1,a,\"@\"); cur=sprintf(\"%s@%.2f\",a[1],a[2]+0)} /^[[:space:]]+scale:/{scale=$2} /availableModes:/{for(i=2;i<=NF;i++){m=$i; sub(/Hz$/,\"\",m); split(m,a,\"@\"); if(a[1]!=\"\"&&a[2]!=\"\"){fm=sprintf(\"%s@%.2f\",a[1],a[2]+0); if(!(fm in seen)){seen[fm]=1; modes=modes (modes==\"\"?\"\":\",\") fm}}}} END{if(name!=\"\")printf \"%s^%s^%s^%s;\",name,cur,scale,modes}')
         fi
         printf 'DISP:%s\n' \"$disp\"
       fi
@@ -1210,10 +1211,13 @@ ShellRoot {
         else if (l.startsWith("PAIRED:")) root.pairedBtList = root.parseList(l.substring(7), 2, f => ({ "id": f[0], "name": f[1] }))
         else if (l.startsWith("SINK:")) root.audioSinks = root.parseList(l.substring(5), 3, f => ({ "id": f[0], "name": f[1], "active": f[2] === "1" }))
         else if (l.startsWith("SRC:")) root.audioSources = root.parseList(l.substring(4), 3, f => ({ "id": f[0], "name": f[1], "active": f[2] === "1" }))
-        else if (l.startsWith("DISP:")) root.monitorsList = root.parseList(l.substring(5), 4, f => {
-          let mArr = f[3].split(",").filter(x => x !== "")
-          return { "name": f[0], "curMode": f[1], "scale": f[2], "modes": mArr.length ? mArr : [f[1]] }
-        })
+        else if (l.startsWith("DISP:") && l !== root.lastDispRaw) {
+          root.lastDispRaw = l
+          root.monitorsList = root.parseList(l.substring(5), 4, f => {
+            let mArr = f[3].split(",").filter(x => x !== "")
+            return { "name": f[0], "curMode": f[1], "scale": f[2], "modes": mArr.length ? mArr : [f[1]] }
+          })
+        }
       }
     }
   }
@@ -2311,76 +2315,98 @@ ShellRoot {
               }
             }
 
-            // Display Submenu
+           // Display Submenu
             ColumnLayout {
               visible: root.sysSubmenu === "display"; Layout.fillWidth: true; spacing: 8
-              Repeater {
-                model: root.sysSubmenu === "display" ? root.monitorsList : []
-                Rectangle {
-                  required property var modelData
-                  required property int index
-                  Layout.fillWidth: true; implicitHeight: monCardCol.implicitHeight + 16; radius: 14; color: root.color0
-                  ColumnLayout {
-                    id: monCardCol
-                    anchors { top: parent.top; left: parent.left; right: parent.right; margins: 8 }
-                    spacing: 8
-                    QsBar {
-                      interactive: true; icon: "󰍹"; accentCol: root.color2; iconBg: root.withAlpha(root.color4, 0.2); iconFg: root.color4
-                      label: modelData.name + (root.monitorsList.length > 1 ? ("  •  #" + (index + 1)) : ""); pct: root.brightnessPct
-                      onBarPressed: (btn, r) => { if (r >= 0) root.setBrightness(r * 100, false) }
-                      onBarMoved: r => root.setBrightness(r * 100, false)
-                    }
-                    RowLayout {
-                      Layout.fillWidth: true; spacing: 6
-                      Repeater {
-                        model: ["1.0", "1.25", "1.5", "1.75", "2.0"]
-                        Rectangle {
-                          required property string modelData
-                          property string monName: monCardCol.parent.modelData.name
-                          property string curScale: monCardCol.parent.modelData.scale
-                          property string curMode: monCardCol.parent.modelData.curMode
-                          property bool activeScale: parseFloat(curScale) === parseFloat(modelData)
-                          Layout.fillWidth: true; implicitHeight: 26; radius: 8; color: activeScale ? root.color2 : root.subtleFill
-                          QsText { anchors.centerIn: parent; text: modelData + "x"; color: parent.activeScale ? root.bg : root.fg; font.pixelSize: 11; font.bold: true }
-                          MouseArea {
-                            anchors.fill: parent
-                            onClicked: {
-                              root.runCmd(root.isHyprland ? ("hyprctl keyword monitor " + parent.monName + "," + parent.curMode + ",auto," + modelData) : ("niri msg output " + root.shQuote(parent.monName) + " scale " + modelData))
-                              deferPollTimer.restart()
+              Flickable {
+                Layout.fillWidth: true
+                implicitHeight: Math.min(380, monListCol.implicitHeight)
+                contentWidth: width
+                contentHeight: monListCol.implicitHeight
+                interactive: contentHeight > height
+                clip: true; boundsBehavior: Flickable.StopAtBounds
+                ColumnLayout {
+                  id: monListCol
+                  width: parent.width; spacing: 8
+                  Repeater {
+                    model: root.sysSubmenu === "display" ? root.monitorsList : []
+                    Rectangle {
+                      id: monCard
+                      required property var modelData
+                      required property int index
+                      Layout.fillWidth: true; implicitHeight: monCardCol.implicitHeight + 16; radius: 14; color: root.color0
+                      ColumnLayout {
+                        id: monCardCol
+                        anchors { top: parent.top; left: parent.left; right: parent.right; margins: 8 }
+                        spacing: 8
+                        QsBar {
+                          interactive: true; icon: "󰍹"; accentCol: root.color2; iconBg: root.withAlpha(root.color4, 0.2); iconFg: root.color4
+                          label: monCard.modelData.name + (root.monitorsList.length > 1 ? ("  •  #" + (monCard.index + 1)) : ""); pct: root.brightnessPct
+                          onBarPressed: (btn, r) => { if (r >= 0) root.setBrightness(r * 100, false) }
+                          onBarMoved: r => root.setBrightness(r * 100, false)
+                        }
+                        RowLayout {
+                          Layout.fillWidth: true; spacing: 6
+                          Repeater {
+                            model: ["1.0", "1.25", "1.5", "1.75", "2.0"]
+                            Rectangle {
+                              id: scaleChip
+                              required property string modelData
+                              property bool activeScale: parseFloat(monCard.modelData.scale) === parseFloat(modelData)
+                              Layout.fillWidth: true; implicitHeight: 26; radius: 8; color: activeScale ? root.color2 : root.subtleFill
+                              QsText { anchors.centerIn: parent; text: scaleChip.modelData + "x"; color: scaleChip.activeScale ? root.bg : root.fg; font.pixelSize: 11; font.bold: true }
+                              MouseArea {
+                                anchors.fill: parent
+                                onClicked: {
+                                  root.runCmd(root.isHyprland ? ("hyprctl keyword monitor " + monCard.modelData.name + "," + monCard.modelData.curMode + ",auto," + scaleChip.modelData) : ("niri msg output " + root.shQuote(monCard.modelData.name) + " scale " + scaleChip.modelData))
+                                  deferPollTimer.restart()
+                                }
+                              }
                             }
                           }
                         }
-                      }
-                    }
-                    Item {
-                      Layout.fillWidth: true; implicitHeight: 24
-                      RowLayout {
-                        anchors.fill: parent
-                        QsText { text: "Resolution"; color: root.color8; font.pixelSize: 11; font.bold: true; Layout.fillWidth: true }
-                        RowLayout { spacing: 6; QsText { text: modelData.curMode.replace("@", " @ ") + " Hz"; font.pixelSize: 11; font.bold: true } QsText { text: "󰅀"; color: root.color4; font.pixelSize: 13 } }
-                      }
-                      MouseArea { anchors.fill: parent; onClicked: root.expandedResMon = (root.expandedResMon === modelData.name ? "" : modelData.name) }
-                    }
-                    ColumnLayout {
-                      visible: root.expandedResMon === modelData.name; Layout.fillWidth: true; spacing: 4
-                      Repeater {
-                        model: (root.expandedResMon === modelData.name) ? modelData.modes : []
-                        Rectangle {
-                          required property string modelData
-                          property string monName: monCardCol.parent.modelData.name
-                          property string curScale: monCardCol.parent.modelData.scale
-                          property bool isCurrent: modelData === monCardCol.parent.modelData.curMode
-                          Layout.fillWidth: true; implicitHeight: 30; radius: 8; color: isCurrent ? root.withAlpha(root.color4, 0.25) : root.subtleFill
+                        Item {
+                          Layout.fillWidth: true; implicitHeight: 24
                           RowLayout {
-                            anchors.fill: parent; anchors.margins: 6
-                            QsText { text: modelData.replace("@", " @ ") + " Hz"; color: parent.parent.isCurrent ? root.color4 : root.fg; font.pixelSize: 11; font.bold: parent.parent.isCurrent; Layout.fillWidth: true }
-                            QsText { visible: parent.parent.isCurrent; text: "Active"; color: root.color2; font.pixelSize: 10 }
-                          }
-                          MouseArea {
                             anchors.fill: parent
-                            onClicked: {
-                              root.runCmd(root.isHyprland ? ("hyprctl keyword monitor " + parent.monName + "," + modelData + ",auto," + parent.curScale) : ("niri msg output " + root.shQuote(parent.monName) + " mode " + modelData))
-                              root.expandedResMon = ""; deferPollTimer.restart()
+                            QsText { text: "Resolution"; color: root.color8; font.pixelSize: 11; font.bold: true; Layout.fillWidth: true }
+                            RowLayout {
+                              spacing: 6
+                              QsText { text: monCard.modelData.curMode.replace("@", " @ ").replace(/(\.\d*?[1-9])0+$/, "$1").replace(/\.0+$/, "") + " Hz"; font.pixelSize: 11; font.bold: true }
+                              QsText { text: "󰅀"; color: root.color4; font.pixelSize: 13 }
+                            }
+                          }
+                          MouseArea { anchors.fill: parent; onClicked: root.expandedResMon = (root.expandedResMon === monCard.modelData.name ? "" : monCard.modelData.name) }
+                        }
+                        ListView {
+                          id: modeListView
+                          visible: root.expandedResMon === monCard.modelData.name
+                          Layout.fillWidth: true
+                          implicitHeight: Math.min(180, Math.max(30, monCard.modelData.modes.length * 34 - 4))
+                          interactive: contentHeight > height
+                          clip: true; spacing: 4; boundsBehavior: Flickable.StopAtBounds
+                          model: visible ? monCard.modelData.modes : []
+                          delegate: Rectangle {
+                            id: modeRow
+                            required property string modelData
+                            property bool isCurrent: modelData === monCard.modelData.curMode
+                            width: ListView.view.width; height: 30; radius: 8
+                            color: isCurrent ? root.withAlpha(root.color4, 0.25) : root.subtleFill
+                            RowLayout {
+                              anchors.fill: parent; anchors.margins: 6
+                              QsText {
+                                text: modeRow.modelData.replace("@", " @ ").replace(/(\.\d*?[1-9])0+$/, "$1").replace(/\.0+$/, "") + " Hz"
+                                color: modeRow.isCurrent ? root.color4 : root.fg
+                                font.pixelSize: 11; font.bold: modeRow.isCurrent; Layout.fillWidth: true
+                              }
+                              QsText { visible: modeRow.isCurrent; text: "Active"; color: root.color2; font.pixelSize: 10 }
+                            }
+                            MouseArea {
+                              anchors.fill: parent
+                              onClicked: {
+                                root.runCmd(root.isHyprland ? ("hyprctl keyword monitor " + monCard.modelData.name + "," + modeRow.modelData + ",auto," + monCard.modelData.scale) : ("niri msg output " + root.shQuote(monCard.modelData.name) + " mode " + modeRow.modelData))
+                                root.expandedResMon = ""; deferPollTimer.restart()
+                              }
                             }
                           }
                         }
