@@ -1468,7 +1468,7 @@ except Exception:
             }
           }
           ColumnLayout {
-            id: sysUnifiedCol; opacity: sysContainer.viewOpacity; transform: Translate { x: sysContainer.viewOffset }; anchors { left: parent.left; right: parent.right } spacing: 6
+            id: sysUnifiedCol; opacity: sysContainer.viewOpacity; transform: Translate { x: sysContainer.viewOffset } anchors { left: parent.left; right: parent.right } spacing: 6
 
             // QuickTiles Grid
             GridLayout {
@@ -1615,7 +1615,8 @@ except Exception:
                         QsBar {
                           interactive: true; icon: "󰍹"; accentCol: root.color2; iconBg: root.withAlpha(root.color4, 0.2); iconFg: root.color4
                           label: monCard.modelData.name + (root.monitorsList.length > 1 ? ("  •  #" + (monCard.index + 1)) : ""); pct: root.brightnessPct
-                          onBarPressed: (btn, r) => { if (r >= 0) root.setBrightness(r * 100, false) }; onBarMoved: r => root.setBrightness(r * 100, false)
+                          onBarPressed: (btn, r) => { if (r >= 0) root.setBrightness(r * 100, false) }
+                          onBarMoved: r => root.setBrightness(r * 100, false)
                         }
                         RowLayout {
                           Layout.fillWidth: true; spacing: 6
