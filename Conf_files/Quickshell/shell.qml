@@ -470,6 +470,12 @@ ShellRoot {
   property var monitorsList: []
   property string lastDispRaw: ""
   property string expandedResMon: ""
+  property bool wallSurfaceReady: true
+  property bool wallJustRemapped: false
+  Timer { id: wallRemapDelay; interval: 150; repeat: false; onTriggered: { root.wallJustRemapped = true; root.wallSurfaceReady = false; wallRemapRestore.restart() } }
+  Timer { id: wallRemapRestore; interval: 40; repeat: false; onTriggered: { root.wallSurfaceReady = true; wallRemapCooldown.restart() } }
+  Timer { id: wallRemapCooldown; interval: 600; repeat: false; onTriggered: root.wallJustRemapped = false }
+  function scheduleWallRefresh() { wallRemapCooldown.stop(); wallRemapDelay.restart() }
   property bool nightLightOn: false
   property int nightLightTemp: 4000
 
@@ -1265,14 +1271,14 @@ ShellRoot {
     model: Quickshell.screens
     PanelWindow {
       required property var modelData
-      screen: modelData; visible: !root.isHyprland
+      screen: modelData; visible: !root.isHyprland && root.wallSurfaceReady
       WlrLayershell.layer: WlrLayer.Background; WlrLayershell.namespace: "wallpaper-backdrop"
       WlrLayershell.exclusionMode: ExclusionMode.Ignore
       anchors { top: true; bottom: true; left: true; right: true }
       color: root.bg
 
       Image {
-        id: backdropWall; anchors.fill: parent; source: root.staticWallSource
+        id: backdropWall; anchors.fill: parent; clip: true; source: root.staticWallSource
         fillMode: Image.PreserveAspectCrop; asynchronous: true; cache: true; visible: !root.blurActive
       }
       MultiEffect {
@@ -1289,18 +1295,38 @@ ShellRoot {
   Variants {
     model: Quickshell.screens
     PanelWindow {
+      id: wallWin
       required property var modelData
-      screen: modelData
+      screen: modelData; visible: root.wallSurfaceReady
       WlrLayershell.layer: WlrLayer.Background; WlrLayershell.namespace: "wallpaper"
       WlrLayershell.exclusionMode: ExclusionMode.Ignore
       anchors { top: true; bottom: true; left: true; right: true }
       color: root.bg
 
+      property string lastGeom: ""
+      function checkGeom() {
+        if (!visible || width <= 0 || height <= 0) return
+        let g = width + "x" + height + "@" + devicePixelRatio.toFixed(2)
+        if (root.wallJustRemapped) { lastGeom = g; return }
+        if (lastGeom !== "" && lastGeom !== g) root.scheduleWallRefresh()
+        lastGeom = g
+      }
+      Connections {
+        target: root
+        function onWallJustRemappedChanged() {
+          if (!root.wallJustRemapped && wallWin.visible && wallWin.width > 0 && wallWin.height > 0)
+            wallWin.lastGeom = wallWin.width + "x" + wallWin.height + "@" + wallWin.devicePixelRatio.toFixed(2)
+        }
+      }
+      onWidthChanged: checkGeom()
+      onHeightChanged: checkGeom()
+      onDevicePixelRatioChanged: checkGeom()
+
       Item {
-        id: wallContainer; anchors.fill: parent
+        id: wallContainer; anchors.fill: parent; clip: true
 
         Image {
-          id: baseStaticWall; anchors.fill: parent
+          id: baseStaticWall; anchors.fill: parent; clip: true
           source: root.staticWallSource
           fillMode: Image.PreserveAspectCrop; asynchronous: true; cache: true; smooth: true
         }
@@ -2359,6 +2385,7 @@ ShellRoot {
                                 anchors.fill: parent
                                 onClicked: {
                                   root.runCmd(root.isHyprland ? ("hyprctl keyword monitor " + monCard.modelData.name + "," + monCard.modelData.curMode + ",auto," + scaleChip.modelData) : ("niri msg output " + root.shQuote(monCard.modelData.name) + " scale " + scaleChip.modelData))
+                                  root.scheduleWallRefresh(); deferPollTimer.restart()
                                   deferPollTimer.restart()
                                 }
                               }
@@ -2405,7 +2432,7 @@ ShellRoot {
                               anchors.fill: parent
                               onClicked: {
                                 root.runCmd(root.isHyprland ? ("hyprctl keyword monitor " + monCard.modelData.name + "," + modeRow.modelData + ",auto," + monCard.modelData.scale) : ("niri msg output " + root.shQuote(monCard.modelData.name) + " mode " + modeRow.modelData))
-                                root.expandedResMon = ""; deferPollTimer.restart()
+                                root.expandedResMon = ""; root.scheduleWallRefresh(); deferPollTimer.restart()
                               }
                             }
                           }
