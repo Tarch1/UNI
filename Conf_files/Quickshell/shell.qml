@@ -1,7 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Effects
-import QtQuick.Shapes
 import QtMultimedia
 import Quickshell
 import Quickshell.Io
@@ -47,39 +46,25 @@ ShellRoot {
     font.pixelSize: 12
   }
 
-  component QsRing: Shape {
+  component QsRing: Canvas {
     id: ringRoot
     property real pct: 0
     property color strokeCol: root.color4
     property color trackCol: root.subtleFillHover
-    antialiasing: true
-
-    ShapePath {
-      fillColor: "transparent"
-      strokeColor: ringRoot.trackCol
-      strokeWidth: 2.6
-      capStyle: ShapePath.RoundCap
-      PathAngleArc {
-        centerX: ringRoot.width / 2
-        centerY: ringRoot.height / 2
-        radiusX: Math.max(1, ringRoot.width / 2 - 3)
-        radiusY: Math.max(1, ringRoot.height / 2 - 3)
-        startAngle: 0
-        sweepAngle: 360
-      }
-    }
-    ShapePath {
-      fillColor: "transparent"
-      strokeColor: ringRoot.pct > 0.005 ? ringRoot.strokeCol : "transparent"
-      strokeWidth: 2.6
-      capStyle: ShapePath.RoundCap
-      PathAngleArc {
-        centerX: ringRoot.width / 2
-        centerY: ringRoot.height / 2
-        radiusX: Math.max(1, ringRoot.width / 2 - 3)
-        radiusY: Math.max(1, ringRoot.height / 2 - 3)
-        startAngle: -90
-        sweepAngle: 360 * Math.max(0, Math.min(1, ringRoot.pct))
+    onPctChanged: requestPaint()
+    onStrokeColChanged: requestPaint()
+    onTrackColChanged: requestPaint()
+    onWidthChanged: requestPaint()
+    onHeightChanged: requestPaint()
+    onVisibleChanged: { if (visible) requestPaint() }
+    onPaint: {
+      var ctx = getContext("2d"); ctx.reset()
+      var cx = width / 2, cy = height / 2, r = Math.max(1, Math.min(width, height) / 2 - 3)
+      ctx.lineWidth = 2.6; ctx.lineCap = "round"
+      ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2, false); ctx.strokeStyle = trackCol.toString(); ctx.stroke()
+      if (pct > 0.005) {
+        var s = -Math.PI / 2
+        ctx.beginPath(); ctx.arc(cx, cy, r, s, s + Math.PI * 2 * Math.min(1, pct), false); ctx.strokeStyle = strokeCol.toString(); ctx.stroke()
       }
     }
   }
