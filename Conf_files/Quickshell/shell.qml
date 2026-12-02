@@ -1525,7 +1525,6 @@ except Exception:
             id: calPreviewBox; visible: root.calSubmenu === ""; Layout.fillWidth: true; implicitHeight: calInnerCol.implicitHeight
             ColumnLayout {
               id: calInnerCol; anchors { left: parent.left; right: parent.right } spacing: 6
-              QsText { visible: centerPill.isHoverPreview; Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; text: Qt.formatDate(new Date(root.calYear, root.calMonth, 1), "MMMM yyyy"); color: root.color4; font.pixelSize: 12; font.bold: true }
               GridLayout {
                 Layout.fillWidth: true; columns: 7; rowSpacing: 4; columnSpacing: 4
                 Repeater { model: ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]; QsText { required property string modelData; Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; text: modelData; color: root.color8; font.pixelSize: 11; font.bold: true } }
@@ -2096,6 +2095,7 @@ except Exception:
         id: rightOsdPill; anchors { top: parent.top; left: centerPill.right; leftMargin: 10 } width: 40; height: 40; radius: 20; color: root.withAlpha(root.bg, root.panelAlpha)
         property real arcPct: root.osdMode === "brightness" ? (root.brightnessPct / 100.0) : (root.osdMode === "mic" ? (root.micMuted ? 0 : root.micVolPct / 100.0) : (root.outMuted ? 0 : root.outVolPct / 100.0))
         property string centerIcon: root.osdMode === "brightness" ? "󰃠" : (root.osdMode === "mic" ? (root.micMuted ? (root.isHeadsetMic ? "󰋐" : "󰍭") : (root.isHeadsetMic ? "󰋎" : "󰍬")) : (root.outMuted ? (root.isHeadphones ? "󰟎" : "󰖁") : (root.isHeadphones ? "󰋋" : "󰕾")))
+        HoverHandler { id: rightHover }
         QsRing { anchors.fill: parent; pct: rightOsdPill.arcPct; strokeCol: root.osdMode === "mic" ? root.color2 : (root.osdMode === "brightness" ? root.color3 : root.color4) }
         QsText { anchors.centerIn: parent; text: rightOsdPill.centerIcon; color: ((root.osdMode === "volume" && root.outMuted) || (root.osdMode === "mic" && root.micMuted)) ? root.color1 : root.fg; font.pixelSize: 15; font.bold: true }
         MouseArea {
