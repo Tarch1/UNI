@@ -502,7 +502,7 @@ ShellRoot {
     if (toggle && centerMode === mode) mode = "none"
     autoCloseTimer.stop(); clearSubState(); sysSubmenu = ""; calSubmenu = ""
     if (mode === "launcher") { searchQuery = ""; selectedAppIndex = 0 }
-    else if (mode === "calendar") { let d = new Date(); calMonth = d.getMonth(); calYear = d.getFullYear(); selectedDateIso = todayIso; updateCalendar() }
+    else if (mode === "calendar" || mode === "none") { let d = new Date(); if (mode === "calendar" || calMonth !== d.getMonth() || calYear !== d.getFullYear()) { calMonth = d.getMonth(); calYear = d.getFullYear(); selectedDateIso = todayIso; updateCalendar() } }
     centerMode = mode
     if (mode === "overview" || mode === "system") deferPollTimer.restart()
   }
@@ -1292,11 +1292,21 @@ except Exception:
          else if (root.weatherLocPrompt) locEditInput.forceActiveFocus()
          else if (root.eventInputActive) eventAddInput.forceActiveFocus()
       }
+      property bool anyPillHovered: leftHover.hovered || centerHover.hovered || rightHover.hovered
+      onAnyPillHoveredChanged: {
+        if (anyPillHovered) { autoCloseTimer.stop(); previewHideTimer.stop() }
+        else {
+          hoverPreviewTimer.stop()
+          if (centerPill.hoverPreviewReady) previewHideTimer.restart()
+          if ((root.centerMode === "calendar" || root.centerMode === "system") && !root.hasTextPrompt) autoCloseTimer.restart()
+        }
+      }
       Timer { id: focusTimer1; interval: 30; repeat: false; onTriggered: islandWin.grabKeyboardNow() }
-      Timer { id: hoverPreviewTimer; interval: 90; repeat: false; onTriggered: centerPill.hoverPreviewReady = true }
+      Timer { id: hoverPreviewTimer; interval: 90; repeat: false; onTriggered: { if (centerHover.hovered && root.centerMode === "none") centerPill.hoverPreviewReady = true } }
+      Timer { id: previewHideTimer; interval: 180; repeat: false; onTriggered: { if (!islandWin.anyPillHovered) centerPill.hoverPreviewReady = false } }
       Connections {
         target: root
-        function onCenterModeChanged() { if (root.centerMode === "launcher") { launcherSearchInput.text = ""; focusTimer1.restart() } }
+        function onCenterModeChanged() { centerPill.hoverPreviewReady = false; hoverPreviewTimer.stop(); if (root.centerMode === "launcher") { launcherSearchInput.text = ""; focusTimer1.restart() } }
         function onHasTextPromptChanged() { if (root.hasTextPrompt) focusTimer1.restart() }
       }
 
@@ -1311,7 +1321,7 @@ except Exception:
         color: root.withAlpha(root.bg, root.panelAlpha); border.width: showMediaCard ? 2 : (showMediaCompact ? 0 : 1); border.color: showMediaCard ? root.color4 : root.withAlpha(root.color4, 0.6); clip: true
         Behavior on width { NumberAnimation { duration: root.animMs; easing.type: root.cfgIslandEasing } }
         Behavior on height { NumberAnimation { duration: root.animMs; easing.type: root.cfgIslandEasing } }
-        HoverHandler { id: leftHover; onHoveredChanged: { root.mediaCardOpen = hovered && leftPill.hasMedia && !root.wsExpanded; if (hovered) { hoverPreviewTimer.stop(); centerPill.hoverPreviewReady = false } } }
+        HoverHandler { id: leftHover; onHoveredChanged: root.mediaCardOpen = hovered && leftPill.hasMedia && !root.wsExpanded }
         MouseArea { anchors.fill: parent; acceptedButtons: Qt.NoButton; onWheel: wheel => { root.wsExpanded = true; wsCollapseTimer.restart(); root.focusWorkspace(Math.max(1, root.lastActiveWs + (wheel.angleDelta.y > 0 ? -1 : 1))) } }
         QsText { anchors.centerIn: parent; visible: !leftPill.showWsStrip && !leftPill.hasMedia; text: root.lastActiveWs.toString(); color: root.color4; font.pixelSize: 14; font.bold: true }
         Item {
@@ -1363,7 +1373,7 @@ except Exception:
       Rectangle {
         id: centerPill; anchors { top: parent.top; horizontalCenter: parent.horizontalCenter }
         property bool hoverPreviewReady: false
-        property bool isHoverPreview: hoverPreviewReady && centerHover.hovered && !leftHover.hovered && root.centerMode === "none"
+        property bool isHoverPreview: hoverPreviewReady && root.centerMode === "none"
         property bool isCalOpen: root.centerMode === "calendar"
         property bool isSysOpen: root.centerMode === "system"
         property bool isLauncherOpen: root.centerMode === "launcher"
@@ -1376,11 +1386,11 @@ except Exception:
         Behavior on width { NumberAnimation { duration: root.animMs; easing.type: root.cfgIslandEasing } }
         Behavior on height { NumberAnimation { duration: root.animMs; easing.type: root.cfgIslandEasing } }
         HoverHandler {
-          id: centerHover
-          onHoveredChanged: {
-            if (hovered) { autoCloseTimer.stop(); if (root.centerMode === "none" && !leftHover.hovered) hoverPreviewTimer.restart() }
-            else { hoverPreviewTimer.stop(); centerPill.hoverPreviewReady = false; if ((root.centerMode === "calendar" || root.centerMode === "system") && !root.hasTextPrompt) autoCloseTimer.restart() }
-          }
+         id: centerHover
+         onHoveredChanged: {
+           if (hovered && root.centerMode === "none" && !centerPill.hoverPreviewReady) hoverPreviewTimer.restart()
+           else if (!hovered) hoverPreviewTimer.stop()
+         }
         }
         MouseArea {
            anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
@@ -1389,7 +1399,7 @@ except Exception:
              if (mouse.button === Qt.RightButton && (centerPill.isCalOpen || centerPill.isHoverPreview)) root.setPanel("system")
            }
         }
-        // Top Header Bar
+        
         // Top Header Bar
         Item {
           id: topPillBar; visible: !centerPill.isOverviewOpen; anchors { top: parent.top; left: parent.left; right: parent.right } height: 40
@@ -1407,54 +1417,61 @@ except Exception:
           }
           Rectangle { visible: centerPill.isLauncherOpen; anchors { bottom: parent.bottom; left: parent.left; right: parent.right; leftMargin: 12; rightMargin: 12 } height: 1; color: root.subtleFill }
           Item {
-            anchors.fill: parent; visible: !centerPill.isLauncherOpen && !centerPill.isCalOpen && (!centerPill.isSysOpen || root.sysSubmenu === "")
-            RowLayout {
-              id: compactClockRow; anchors.centerIn: parent; spacing: 8
-              Rectangle { visible: notifServer.trackedNotifications.values.length > 0; implicitWidth: 7; implicitHeight: 7; radius: 4; color: root.color2 }
-              QsText { text: root.timeStr; font.pixelSize: 13; font.bold: true }
-              QsText { text: "•"; color: root.color8 }
-              QsText { text: root.dateStr; color: root.color4; font.pixelSize: 13; font.bold: true }
-              QsText { text: root.weatherShort; font.pixelSize: 13; font.bold: true }
-            }
-            MouseArea {
-              anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
-              onClicked: mouse => { if (mouse.button === Qt.LeftButton) root.setPanel("calendar", true); else if (mouse.button === Qt.RightButton) root.setPanel("system", true); else if (mouse.button === Qt.MiddleButton) root.setPanel("launcher", true) }
-            }
-          }
-          RowLayout {
-            visible: centerPill.isCalOpen; anchors { fill: parent; leftMargin: 10; rightMargin: 10 } spacing: 6
-            QsChip {
-              text: "‹"; implicitWidth: 24; implicitHeight: 24; fontSize: 14
-              onChipClicked: btn => { if (btn === Qt.RightButton) root.setPanel("system"); else if (root.calSubmenu === "day") root.shiftSelectedDay(-1); else root.shiftMonth(-1) }
-            }
-            Item {
-              Layout.fillWidth: true; Layout.fillHeight: true
-              RowLayout {
-                anchors.centerIn: parent; spacing: 8
-                Rectangle { visible: notifServer.trackedNotifications.values.length > 0; implicitWidth: 6; implicitHeight: 6; radius: 3; color: root.color2 }
-                QsText { text: root.timeStr; font.pixelSize: 12; font.bold: true }
-                QsText {
-                  color: root.color4; font.pixelSize: 12; font.bold: true
-                  text: root.calSubmenu === "day" ? root.fmtLongDate(root.selectedDateIso) : (root.hoveredDateIso !== "" ? root.fmtLongDate(root.hoveredDateIso) : ((root.calMonth === (new Date()).getMonth() && root.calYear === (new Date()).getFullYear()) ? root.fmtLongDate(root.todayIso) : Qt.formatDate(new Date(root.calYear, root.calMonth, 1), "MMMM yyyy")))
-                }
-                QsText {
-                  font.pixelSize: 12; font.bold: true
-                  text: root.dayWeatherBadge(root.calSubmenu === "day" ? root.selectedDateIso : (root.hoveredDateIso !== "" ? root.hoveredDateIso : root.todayIso))
-                }
-              }
-              MouseArea {
-                anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
-                onClicked: mouse => {
-                  if (mouse.button === Qt.RightButton) root.setPanel("system")
-                  else if (mouse.button === Qt.MiddleButton) root.setPanel("launcher", true)
-                  else if (root.calSubmenu === "day") { root.calSubmenu = ""; root.weatherLocPrompt = false; root.eventInputActive = false }
-                  else root.setPanel("none")
-                }
-              }
-            }
-            QsChip {
-              text: "›"; implicitWidth: 24; implicitHeight: 24; fontSize: 14
-              onChipClicked: btn => { if (btn === Qt.RightButton) root.setPanel("system"); else if (root.calSubmenu === "day") root.shiftSelectedDay(1); else root.shiftMonth(1) }
+         anchors.fill: parent; visible: !centerPill.isLauncherOpen && !centerPill.isCalOpen && !centerPill.isHoverPreview && (!centerPill.isSysOpen || root.sysSubmenu === "")
+         RowLayout {
+           id: compactClockRow; anchors.centerIn: parent; spacing: 8
+           Rectangle { visible: notifServer.trackedNotifications.values.length > 0; implicitWidth: 7; implicitHeight: 7; radius: 4; color: root.color2 }
+           QsText { text: root.timeStr; font.pixelSize: 13; font.bold: true }
+           QsText { text: "•"; color: root.color8 }
+           QsText { text: root.dateStr; color: root.color4; font.pixelSize: 13; font.bold: true }
+           QsText { text: root.weatherShort; font.pixelSize: 13; font.bold: true }
+         }
+         MouseArea {
+           anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+           onClicked: mouse => { if (mouse.button === Qt.LeftButton) root.setPanel("calendar", true); else if (mouse.button === Qt.RightButton) root.setPanel("system", true); else if (mouse.button === Qt.MiddleButton) root.setPanel("launcher", true) }
+         }
+       }
+       RowLayout {
+         visible: centerPill.isCalOpen || centerPill.isHoverPreview; anchors { fill: parent; leftMargin: 8; rightMargin: 8 } spacing: 4
+         QsChip {
+           visible: centerPill.isCalOpen; text: "‹"; bgCol: "transparent"; implicitWidth: 18; implicitHeight: 24; fontSize: 16
+           onChipClicked: btn => { if (btn === Qt.RightButton) root.setPanel("system"); else if (root.calSubmenu === "day") root.shiftSelectedDay(-1); else root.shiftMonth(-1) }
+         }
+         Item {
+           Layout.fillWidth: true; Layout.fillHeight: true
+           RowLayout {
+             anchors.centerIn: parent; spacing: 8
+             Rectangle { visible: notifServer.trackedNotifications.values.length > 0; implicitWidth: 7; implicitHeight: 7; radius: 4; color: root.color2 }
+             QsText { text: root.timeStr; font.pixelSize: 13; font.bold: true }
+             QsText {
+               color: root.color4; font.pixelSize: 13; font.bold: true
+               text: root.calSubmenu === "day" ? root.fmtLongDate(root.selectedDateIso) : (root.hoveredDateIso !== "" ? root.fmtLongDate(root.hoveredDateIso) : ((root.calMonth === (new Date()).getMonth() && root.calYear === (new Date()).getFullYear()) ? root.fmtLongDate(root.todayIso) : Qt.formatDate(new Date(root.calYear, root.calMonth, 1), "MMMM yyyy")))
+             }
+             QsText {
+               font.pixelSize: 13; font.bold: true
+               text: root.dayWeatherBadge(root.calSubmenu === "day" ? root.selectedDateIso : (root.hoveredDateIso !== "" ? root.hoveredDateIso : root.todayIso))
+             }
+           }
+           MouseArea {
+             anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+             onClicked: mouse => {
+               if (mouse.button === Qt.RightButton) root.setPanel("system")
+               else if (mouse.button === Qt.MiddleButton) root.setPanel("launcher", true)
+               else if (centerPill.isHoverPreview) root.setPanel("calendar")
+               else if (root.calSubmenu === "day") { root.calSubmenu = ""; root.weatherLocPrompt = false; root.eventInputActive = false }
+               else root.setPanel("none")
+             }
+           }
+         }
+         QsChip {
+           visible: centerPill.isCalOpen; text: "›"; bgCol: "transparent"; implicitWidth: 18; implicitHeight: 24; fontSize: 16
+           onChipClicked: btn => { if (btn === Qt.RightButton) root.setPanel("system"); else if (root.calSubmenu === "day") root.shiftSelectedDay(1); else root.shiftMonth(1) }
+         }
+       }
+       RowLayout {
+         visible: !centerPill.isLauncherOpen && centerPill.isSysOpen && root.sysSubmenu !== ""
+         anchors { fill: parent; leftMargin: 8; rightMargin: 10 } spacing: 6
+         QsChip { text: "‹"; bgCol: "transparent"; implicitWidth: 18; implicitHeight: 24; fontSize: 16; onChipClicked: root.openSubmenu("") }
             }
           }
           RowLayout {
