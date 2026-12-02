@@ -1322,7 +1322,7 @@ except Exception:
         Behavior on width { NumberAnimation { duration: root.animMs; easing.type: root.cfgIslandEasing } }
         Behavior on height { NumberAnimation { duration: root.animMs; easing.type: root.cfgIslandEasing } }
         HoverHandler { id: leftHover; onHoveredChanged: root.mediaCardOpen = hovered && leftPill.hasMedia && !root.wsExpanded }
-        MouseArea { anchors.fill: parent; acceptedButtons: Qt.NoButton; onWheel: wheel => { root.wsExpanded = true; wsCollapseTimer.restart(); root.focusWorkspace(Math.max(1, root.lastActiveWs + (wheel.angleDelta.y > 0 ? -1 : 1))) } }
+        MouseArea { anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton; onWheel: wheel => { root.wsExpanded = true; wsCollapseTimer.restart(); root.focusWorkspace(Math.max(1, root.lastActiveWs + (wheel.angleDelta.y > 0 ? -1 : 1))) } }
         QsText { anchors.centerIn: parent; visible: !leftPill.showWsStrip && !leftPill.hasMedia; text: root.lastActiveWs.toString(); color: root.color4; font.pixelSize: 14; font.bold: true }
         Item {
           anchors.fill: parent; visible: leftPill.showMediaCompact
@@ -1469,15 +1469,9 @@ except Exception:
          }
        }
        RowLayout {
-         visible: !centerPill.isLauncherOpen && centerPill.isSysOpen && root.sysSubmenu !== ""
-         anchors { fill: parent; leftMargin: 8; rightMargin: 10 } spacing: 6
-         QsChip { text: "‹"; bgCol: "transparent"; implicitWidth: 18; implicitHeight: 24; fontSize: 16; onChipClicked: root.openSubmenu("") }
-            }
-          }
-          RowLayout {
             visible: !centerPill.isLauncherOpen && centerPill.isSysOpen && root.sysSubmenu !== ""
-            anchors { fill: parent; leftMargin: 10; rightMargin: 10 } spacing: 8
-            QsChip { text: "‹"; implicitWidth: 24; implicitHeight: 24; fontSize: 14; onChipClicked: root.openSubmenu("") }
+            anchors { fill: parent; leftMargin: 8; rightMargin: 10 } spacing: 6
+            QsChip { text: "‹"; bgCol: "transparent"; implicitWidth: 18; implicitHeight: 24; fontSize: 16; onChipClicked: root.openSubmenu("") }
             QsText { Layout.fillWidth: true; font.pixelSize: 13; font.bold: true; text: ({ "net": "Network", "bt": "Bluetooth", "tray": "System Tray Apps", "battery": "Battery Details", "sound": "Audio Output", "mic": "Audio Input", "display": "Display", "rec": "Screen Recorder", "cpu": "System Info", "power": "Power Menu" })[root.sysSubmenu] || "" }
             Rectangle {
               visible: (root.sysSubmenu === "net" && root.ethIface !== "") || (root.sysSubmenu === "bt" && root.hasBtAdapter) || root.sysSubmenu === "sound" || root.sysSubmenu === "mic"
