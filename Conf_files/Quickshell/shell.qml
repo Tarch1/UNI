@@ -362,11 +362,15 @@ ShellRoot {
   property string dateStr: Qt.formatDateTime(sysClock.date, "dd MMM")
   property string lockDateFormatted: Qt.formatDateTime(sysClock.date, "dddd, MMMM d").toUpperCase()
   property string weatherShort: "󰖕 --°C"; property string weatherDetail: "Fetching weather..."
-  property string weatherLoc: "Local Weather"; property string weatherWind: "-- km/h"; property string weatherHum: "--%"
-  property string weatherPrecip: "0.0 mm • UV 0"; property string weatherPress: "1013 hPa"; property var weatherForecast: []
-  property bool weatherLocPrompt: false; property string weatherLocCmd: ""
-  property bool hasTextPrompt: wifiPromptSsid !== "" || weatherLocPrompt
+  property string weatherLoc: "Local Weather"; property string weatherFullLoc: "Local Weather"
+  property var weatherCurrent: ({ "icon": "󰖕", "cond": "Fetching...", "temp": "--°C", "feels": "--°C", "wind": "-- km/h", "hum": "--%", "precip": "0.0 mm • UV 0", "press": "1013 hPa" })
+  property var weatherDays: ({})
+  property bool weatherLocPrompt: false; property string weatherLocCmd: ""; property bool eventInputActive: false
+  property bool hasTextPrompt: wifiPromptSsid !== "" || weatherLocPrompt || eventInputActive
+  property string todayIso: Qt.formatDate(sysClock.date, "yyyy-MM-dd")
   property int calMonth: (new Date()).getMonth(); property int calYear: (new Date()).getFullYear(); property var calendarDays: []
+  property string hoveredDateIso: ""; property string selectedDateIso: todayIso
+  property var calEvents: ({})
 
   property bool audioReady: false; property string osdMode: "volume"
   property int brightnessPct: 100; property int lastBrightnessPct: -1; property int lastSentBright: -1
@@ -436,20 +440,69 @@ ShellRoot {
   }
   function formatSec(s) { let sec = Math.max(0, Math.floor(s || 0)), m = Math.floor(sec / 60), r = sec % 60; return m + ":" + (r < 10 ? "0" + r : r) }
   function saveJsonBool(key, val, extraCmd) { runCmd((extraCmd || "") + "sed -i 's/\"" + key + "\": *[a-z]*/\"" + key + "\": " + (val ? "true" : "false") + "/' \"" + homeDir + "/.config/quickshell/colors.json\" 2>/dev/null || true") }
+  function pad2(n) { return n < 10 ? ("0" + n) : String(n) }
+  function isoFromDate(dt) { return dt.getFullYear() + "-" + pad2(dt.getMonth() + 1) + "-" + pad2(dt.getDate()) }
+  function dateFromIso(iso) { let p = String(iso || "").split("-"); return p.length === 3 ? new Date(parseInt(p[0]), parseInt(p[1]) - 1, parseInt(p[2])) : new Date() }
+  function fmtLongDate(iso) { return Qt.formatDate(dateFromIso(iso), "dd MMMM yyyy") }
   function updateCalendar() {
-    let startDow = (new Date(calYear, calMonth, 1).getDay() + 6) % 7, days = new Date(calYear, calMonth + 1, 0).getDate(), now = new Date(), arr = []
-    for (let i = 0; i < startDow; i++) arr.push({ "day": "", "today": false })
-    for (let d = 1; d <= days; d++) arr.push({ "day": d.toString(), "today": (d === now.getDate() && calMonth === now.getMonth() && calYear === now.getFullYear()) })
+    let startDow = (new Date(calYear, calMonth, 1).getDay() + 6) % 7, days = new Date(calYear, calMonth + 1, 0).getDate(), arr = []
+    for (let i = 0; i < startDow; i++) arr.push({ "day": "", "iso": "", "today": false })
+    for (let d = 1; d <= days; d++) {
+      let iso = calYear + "-" + pad2(calMonth + 1) + "-" + pad2(d)
+      arr.push({ "day": d.toString(), "iso": iso, "today": iso === todayIso })
+    }
     calendarDays = arr
+  }
+  function shiftMonth(delta) {
+    let dt = new Date(calYear, calMonth + delta, 1)
+    calMonth = dt.getMonth(); calYear = dt.getFullYear(); hoveredDateIso = ""; updateCalendar()
+  }
+  function openDayView(iso) {
+    if (!iso) return
+    let dt = dateFromIso(iso)
+    selectedDateIso = iso; calMonth = dt.getMonth(); calYear = dt.getFullYear(); hoveredDateIso = ""
+    weatherLocPrompt = false; eventInputActive = false; calSubmenu = "day"; updateCalendar()
+  }
+  function shiftSelectedDay(delta) {
+    let dt = dateFromIso(selectedDateIso); dt.setDate(dt.getDate() + delta)
+    openDayView(isoFromDate(dt))
+  }
+  function dayWeatherBadge(iso) {
+    if (!iso || iso === todayIso) return weatherShort
+    let d = weatherDays[iso]
+    return d ? (d.icon + " " + d.max) : "󰖕 --"
+  }
+  function upcomingDays(iso) {
+    let base = dateFromIso(iso), res = []
+    for (let i = 1; i <= 6; i++) {
+      let dt = new Date(base.getFullYear(), base.getMonth(), base.getDate() + i), k = isoFromDate(dt), d = weatherDays[k]
+      if (d) res.push({ "iso": k, "label": Qt.formatDate(dt, "ddd dd"), "icon": d.icon, "max": d.max, "min": d.min })
+    }
+    return res
+  }
+  function saveCalEvents() {
+    let f = homeDir + "/.config/quickshell/events.json"
+    runCmd("mkdir -p " + shQuote(homeDir + "/.config/quickshell") + " && printf '%s' " + shQuote(JSON.stringify(calEvents)) + " > " + shQuote(f + ".tmp") + " && mv -f " + shQuote(f + ".tmp") + " " + shQuote(f))
+  }
+  function addCalEvent(iso, txt) {
+    let t = String(txt || "").trim(); if (!iso || t === "") return
+    let copy = Object.assign({}, calEvents), arr = copy[iso] ? copy[iso].slice() : []
+    arr.push(t); copy[iso] = arr; calEvents = copy; saveCalEvents()
+  }
+  function removeCalEvent(iso, idx) {
+    if (!iso || !calEvents[iso]) return
+    let copy = Object.assign({}, calEvents), arr = copy[iso].slice()
+    arr.splice(idx, 1); if (arr.length > 0) copy[iso] = arr; else delete copy[iso]
+    calEvents = copy; saveCalEvents()
   }
   function syncMediaProg() { if (activePlayer) mediaProg = (activePlayer.length > 0) ? Math.min(1, Math.max(0, activePlayer.position / activePlayer.length)) : 0.25 }
   function scheduleWallRefresh() { wallRemapCooldown.stop(); wallRemapDelay.restart() }
-  function clearSubState() { wifiPromptSsid = ""; weatherLocPrompt = false; expandedResMon = ""; showSavedList = false; expandedDevInfo = "" }
+  function clearSubState() { wifiPromptSsid = ""; weatherLocPrompt = false; eventInputActive = false; hoveredDateIso = ""; expandedResMon = ""; showSavedList = false; expandedDevInfo = "" }
   function setPanel(mode, toggle) {
     if (toggle && centerMode === mode) mode = "none"
     autoCloseTimer.stop(); clearSubState(); sysSubmenu = ""; calSubmenu = ""
     if (mode === "launcher") { searchQuery = ""; selectedAppIndex = 0 }
-    else if (mode === "calendar") { let d = new Date(); calMonth = d.getMonth(); calYear = d.getFullYear(); updateCalendar() }
+    else if (mode === "calendar") { let d = new Date(); calMonth = d.getMonth(); calYear = d.getFullYear(); selectedDateIso = todayIso; updateCalendar() }
     centerMode = mode
     if (mode === "overview" || mode === "system") deferPollTimer.restart()
   }
@@ -541,8 +594,15 @@ ShellRoot {
   // === INITIALIZATION, WATCHERS, IPC & TIMERS ===
   onHasBatteryChanged: { if (hasBattery && batHistory.length === 0) batHistory = [batPct] }
   onMediaCardOpenChanged: { if (mediaCardOpen) syncMediaProg() }
+  onTodayIsoChanged: { if (centerMode === "calendar") updateCalendar() }
   Component.onCompleted: { updateCalendar(); if (hasBattery && batHistory.length === 0) batHistory = [batPct]; initPoll.running = true; fastPoll.running = true; checkFirstRunNiri() }
 
+  FileView {
+    id: eventsFile; path: root.homeDir + "/.config/quickshell/events.json"; watchChanges: true
+    onFileChanged: reload()
+    onLoaded: { try { let o = JSON.parse(text()); if (o && typeof o === "object") root.calEvents = o } catch (e) {} }
+  }
+  
   FileView {
     id: colorFile; path: root.homeDir + "/.config/quickshell/colors.json"; blockLoading: true; watchChanges: true
     onFileChanged: reload()
@@ -877,7 +937,12 @@ def fetch(u, t=7):
     with urllib.request.urlopen(urllib.request.Request(u, headers={'User-Agent': 'Mozilla/5.0'}), timeout=t) as r:
         return json.loads(r.read().decode('utf-8', 'ignore'))
 def ft(v):
+    if v is None: return '--'
     n = int(round(float(v))); return ('+' if n > 0 else '') + str(n) + '°C'
+wcat = [((0,),'Clear','󰖙'),((1,),'Mainly clear','󰖕'),((2,),'Partly cloudy','󰖕'),((3,),'Overcast','󰖐'),((45,48),'Fog','󰖑'),((51,53,55),'Drizzle','󰖗'),((61,63,65,80,81,82),'Rain','󰖗'),((71,73,75,77,85,86),'Snow','󰖘'),((95,96,99),'Thunderstorm','󰖓')]
+def winfo(code):
+    wc = int(code or 0)
+    return next(((c, i) for ks, c, i in wcat if wc in ks), ('Cloudy', '󰖕'))
 try:
     lf = os.path.expanduser('~/.config/quickshell/weather.loc')
     cmd = os.environ.get('QS_WLOC_CMD', '')
@@ -888,45 +953,81 @@ try:
         os.makedirs(os.path.dirname(lf), exist_ok=True)
         with open(lf, 'w', encoding='utf-8') as f: f.write(cmd[4:].strip())
     custom = open(lf, encoding='utf-8').read().strip() if os.path.isfile(lf) else ''
-    lat = lon = loc = None
+    lat = lon = None; loc_parts = []
     if custom:
         for q in ([custom, custom.split(',')[0].strip()] if ',' in custom else [custom]):
             try:
                 res = fetch('https://geocoding-api.open-meteo.com/v1/search?name=' + urllib.parse.quote(q) + '&count=1&format=json').get('results') or []
-                if res: lat, lon, loc = res[0]['latitude'], res[0]['longitude'], res[0]['name']; break
+                if res:
+                    r0 = res[0]; lat, lon = r0['latitude'], r0['longitude']
+                    loc_parts = [r0.get('name'), r0.get('admin1'), r0.get('country')]; break
             except Exception: pass
     if lat is None:
         for u in ('https://get.geojs.io/v1/ip/geo.json', 'https://ipwho.is/'):
             try:
                 g = fetch(u, t=5)
                 if g.get('latitude') is not None and g.get('longitude') is not None:
-                    lat, lon, loc = g['latitude'], g['longitude'], (g.get('city') or g.get('region') or 'Local Area'); break
+                    lat, lon = g['latitude'], g['longitude']
+                    loc_parts = [g.get('city'), g.get('region'), g.get('country')]; break
             except Exception: pass
     if lat is None: raise SystemExit(0)
-    w = fetch('https://api.open-meteo.com/v1/forecast?latitude=' + str(lat) + '&longitude=' + str(lon) + '&current=temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,weather_code,surface_pressure,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min,uv_index_max&timezone=auto&forecast_days=3')
-    cur, dl, wc = w['current'], w['daily'], int(w['current'].get('weather_code', 0))
-    wcat = [((0,),'Clear','󰖙'),((1,),'Mainly clear','󰖕'),((2,),'Partly cloudy','󰖕'),((3,),'Overcast','󰖐'),((45,48),'Fog','󰖑'),((51,53,55),'Drizzle','󰖗'),((61,63,65,80,81,82),'Rain','󰖗'),((71,73,75,77,85,86),'Snow','󰖘'),((95,96,99),'Thunderstorm','󰖓')]
-    cond, icon = next(((c, i) for ks, c, i in wcat if wc in ks), ('Cloudy', '󰖕'))
-    t_s, f_s = ft(cur['temperature_2m']), ft(cur['apparent_temperature'])
-    wind, hum, precip = str(int(round(float(cur.get('wind_speed_10m', 0))))) + ' km/h', str(int(round(float(cur.get('relative_humidity_2m', 0))))) + '%', ('%.1f mm' % float(cur.get('precipitation', 0)))
-    uv, press = str(int(round(float((dl.get('uv_index_max') or [0])[0] or 0)))), str(int(round(float(cur.get('surface_pressure', 1013))))) + ' hPa'
-    dts, mins, maxs = dl.get('time', []), dl.get('temperature_2m_min', []), dl.get('temperature_2m_max', [])
-    fc = [('Today' if i == 0 else ('Tomorrow' if i == 1 else dts[i])) + '^' + ft(mins[i]) + ' / ' + ft(maxs[i]) + ';' for i in range(min(3, len(dts), len(mins), len(maxs)))]
-    print(icon + ' ' + t_s + '|' + cond + ' • Temp: ' + t_s + ' (Feels ' + f_s + ') • Wind: ' + wind + ' • Hum: ' + hum + '|' + loc + '|' + wind + '|' + hum + '|' + precip + ' • UV ' + uv + '|' + press + '|' + ''.join(fc))
+    dedup = []
+    for x in loc_parts:
+        if x and str(x) not in dedup: dedup.append(str(x))
+    loc = dedup[0] if dedup else 'Local Area'
+    full_loc = ', '.join(dedup) if dedup else 'Local Area'
+    w = fetch('https://api.open-meteo.com/v1/forecast?latitude=' + str(lat) + '&longitude=' + str(lon) + '&current=temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,weather_code,surface_pressure,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,uv_index_max,sunrise,sunset&timezone=auto&forecast_days=14')
+    cur, dl = w['current'], w['daily']
+    cond, icon = winfo(cur.get('weather_code'))
+    t_s, f_s = ft(cur.get('temperature_2m')), ft(cur.get('apparent_temperature'))
+    wind = str(int(round(float(cur.get('wind_speed_10m') or 0)))) + ' km/h'
+    hum = str(int(round(float(cur.get('relative_humidity_2m') or 0)))) + '%'
+    precip_v = '%.1f mm' % float(cur.get('precipitation') or 0)
+    uv0 = str(int(round(float((dl.get('uv_index_max') or [0])[0] or 0))))
+    press = str(int(round(float(cur.get('surface_pressure') or 1013)))) + ' hPa'
+    days = {}
+    dts = dl.get('time', [])
+    for i, iso in enumerate(dts):
+        dc, di = winfo((dl.get('weather_code') or [0]*len(dts))[i])
+        pmm = (dl.get('precipitation_sum') or [0]*len(dts))[i]
+        ppr = (dl.get('precipitation_probability_max') or [None]*len(dts))[i]
+        wm = (dl.get('wind_speed_10m_max') or [0]*len(dts))[i]
+        duv = (dl.get('uv_index_max') or [None]*len(dts))[i]
+        sr = ((dl.get('sunrise') or ['']*len(dts))[i] or '')[-5:] or '--:--'
+        ss = ((dl.get('sunset') or ['']*len(dts))[i] or '')[-5:] or '--:--'
+        days[iso] = {
+            'iso': iso, 'icon': di, 'cond': dc,
+            'max': ft((dl.get('temperature_2m_max') or [None]*len(dts))[i]),
+            'min': ft((dl.get('temperature_2m_min') or [None]*len(dts))[i]),
+            'fmax': ft((dl.get('apparent_temperature_max') or [None]*len(dts))[i]),
+            'fmin': ft((dl.get('apparent_temperature_min') or [None]*len(dts))[i]),
+            'wind': (str(int(round(float(wm)))) + ' km/h') if wm is not None else '--',
+            'rain': ('%.1f mm' % float(pmm or 0)) + ((' • ' + str(int(round(float(ppr)))) + '%') if ppr is not None else ''),
+            'uv': ('UV ' + str(int(round(float(duv))))) if duv is not None else 'UV --',
+            'sun': sr + ' / ' + ss
+        }
+    out = {
+        'short': icon + ' ' + t_s,
+        'detail': cond + ' • Temp: ' + t_s + ' (Feels ' + f_s + ') • Wind: ' + wind + ' • Hum: ' + hum,
+        'loc': loc, 'fullLoc': full_loc,
+        'current': {'icon': icon, 'cond': cond, 'temp': t_s, 'feels': f_s, 'wind': wind, 'hum': hum, 'precip': precip_v + ' • UV ' + uv0, 'press': press},
+        'days': days
+    }
+    print(json.dumps(out, ensure_ascii=False))
 except Exception:
     pass
 "]
     stdout: SplitParser {
       onRead: data => {
-        let p = data.trim().split("|")
-        if (p.length >= 2 && p[0] !== "") {
-          root.weatherShort = p[0]; root.weatherDetail = p[1]
-          if (p.length >= 8) {
-            root.weatherLoc = p[2] || "Local Area"; root.weatherWind = p[3] || "--"; root.weatherHum = p[4] || "--"
-            root.weatherPrecip = p[5] || "0 mm"; root.weatherPress = p[6] || "1013 hPa"
-            root.weatherForecast = root.parseList(p[7], 2, f => ({ "day": f[0], "temps": f[1] }))
+        try {
+          let d = JSON.parse(data.trim())
+          if (d.short) {
+            root.weatherShort = d.short; root.weatherDetail = d.detail || ""
+            root.weatherLoc = d.loc || "Local Area"; root.weatherFullLoc = d.fullLoc || root.weatherLoc
+            if (d.current) root.weatherCurrent = d.current
+            if (d.days) root.weatherDays = d.days
           }
-        }
+        } catch (e) {}
       }
     }
   }
@@ -1186,9 +1287,10 @@ except Exception:
 
       MouseArea { anchors.fill: parent; enabled: root.centerMode !== "none"; acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton; onClicked: root.setPanel("none") }
       function grabKeyboardNow() {
-        if (root.centerMode === "launcher" && !launcherSearchInput.activeFocus) launcherSearchInput.forceActiveFocus()
-        else if (root.wifiPromptSsid !== "") wifiPromptBox.focusInput()
-        else if (root.weatherLocPrompt) weatherPromptBox.focusInput()
+       if (root.centerMode === "launcher" && !launcherSearchInput.activeFocus) launcherSearchInput.forceActiveFocus()
+         else if (root.wifiPromptSsid !== "") wifiPromptBox.focusInput()
+         else if (root.weatherLocPrompt) locEditInput.forceActiveFocus()
+         else if (root.eventInputActive) eventAddInput.forceActiveFocus()
       }
       Timer { id: focusTimer1; interval: 30; repeat: false; onTriggered: islandWin.grabKeyboardNow() }
       Timer { id: hoverPreviewTimer; interval: 90; repeat: false; onTriggered: centerPill.hoverPreviewReady = true }
@@ -1280,8 +1382,14 @@ except Exception:
             else { hoverPreviewTimer.stop(); centerPill.hoverPreviewReady = false; if ((root.centerMode === "calendar" || root.centerMode === "system") && !root.hasTextPrompt) autoCloseTimer.restart() }
           }
         }
-        MouseArea { anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton; onClicked: mouse => { if (mouse.button === Qt.RightButton && (centerPill.isCalOpen || centerPill.isHoverPreview)) root.setPanel("system") } }
-
+        MouseArea {
+           anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+           onClicked: mouse => {
+             if (root.weatherLocPrompt || root.eventInputActive) { root.weatherLocPrompt = false; root.eventInputActive = false; return }
+             if (mouse.button === Qt.RightButton && (centerPill.isCalOpen || centerPill.isHoverPreview)) root.setPanel("system")
+           }
+        }
+        // Top Header Bar
         // Top Header Bar
         Item {
           id: topPillBar; visible: !centerPill.isOverviewOpen; anchors { top: parent.top; left: parent.left; right: parent.right } height: 40
@@ -1299,7 +1407,7 @@ except Exception:
           }
           Rectangle { visible: centerPill.isLauncherOpen; anchors { bottom: parent.bottom; left: parent.left; right: parent.right; leftMargin: 12; rightMargin: 12 } height: 1; color: root.subtleFill }
           Item {
-            anchors.fill: parent; visible: !centerPill.isLauncherOpen && (!centerPill.isSysOpen || root.sysSubmenu === "") && (!centerPill.isCalOpen || root.calSubmenu === "")
+            anchors.fill: parent; visible: !centerPill.isLauncherOpen && !centerPill.isCalOpen && (!centerPill.isSysOpen || root.sysSubmenu === "")
             RowLayout {
               id: compactClockRow; anchors.centerIn: parent; spacing: 8
               Rectangle { visible: notifServer.trackedNotifications.values.length > 0; implicitWidth: 7; implicitHeight: 7; radius: 4; color: root.color2 }
@@ -1314,20 +1422,56 @@ except Exception:
             }
           }
           RowLayout {
-            visible: !centerPill.isLauncherOpen && ((centerPill.isSysOpen && root.sysSubmenu !== "") || (centerPill.isCalOpen && root.calSubmenu !== ""))
+            visible: centerPill.isCalOpen; anchors { fill: parent; leftMargin: 10; rightMargin: 10 } spacing: 6
+            QsChip {
+              text: "‹"; implicitWidth: 24; implicitHeight: 24; fontSize: 14
+              onChipClicked: btn => { if (btn === Qt.RightButton) root.setPanel("system"); else if (root.calSubmenu === "day") root.shiftSelectedDay(-1); else root.shiftMonth(-1) }
+            }
+            Item {
+              Layout.fillWidth: true; Layout.fillHeight: true
+              RowLayout {
+                anchors.centerIn: parent; spacing: 8
+                Rectangle { visible: notifServer.trackedNotifications.values.length > 0; implicitWidth: 6; implicitHeight: 6; radius: 3; color: root.color2 }
+                QsText { text: root.timeStr; font.pixelSize: 12; font.bold: true }
+                QsText {
+                  color: root.color4; font.pixelSize: 12; font.bold: true
+                  text: root.calSubmenu === "day" ? root.fmtLongDate(root.selectedDateIso) : (root.hoveredDateIso !== "" ? root.fmtLongDate(root.hoveredDateIso) : ((root.calMonth === (new Date()).getMonth() && root.calYear === (new Date()).getFullYear()) ? root.fmtLongDate(root.todayIso) : Qt.formatDate(new Date(root.calYear, root.calMonth, 1), "MMMM yyyy")))
+                }
+                QsText {
+                  font.pixelSize: 12; font.bold: true
+                  text: root.dayWeatherBadge(root.calSubmenu === "day" ? root.selectedDateIso : (root.hoveredDateIso !== "" ? root.hoveredDateIso : root.todayIso))
+                }
+              }
+              MouseArea {
+                anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+                onClicked: mouse => {
+                  if (mouse.button === Qt.RightButton) root.setPanel("system")
+                  else if (mouse.button === Qt.MiddleButton) root.setPanel("launcher", true)
+                  else if (root.calSubmenu === "day") { root.calSubmenu = ""; root.weatherLocPrompt = false; root.eventInputActive = false }
+                  else root.setPanel("none")
+                }
+              }
+            }
+            QsChip {
+              text: "›"; implicitWidth: 24; implicitHeight: 24; fontSize: 14
+              onChipClicked: btn => { if (btn === Qt.RightButton) root.setPanel("system"); else if (root.calSubmenu === "day") root.shiftSelectedDay(1); else root.shiftMonth(1) }
+            }
+          }
+          RowLayout {
+            visible: !centerPill.isLauncherOpen && centerPill.isSysOpen && root.sysSubmenu !== ""
             anchors { fill: parent; leftMargin: 10; rightMargin: 10 } spacing: 8
-            QsChip { text: "‹"; implicitWidth: 24; implicitHeight: 24; fontSize: 14; onChipClicked: { if (centerPill.isCalOpen) { root.calSubmenu = ""; root.weatherLocPrompt = false } else root.openSubmenu("") } }
-            QsText { Layout.fillWidth: true; font.pixelSize: 13; font.bold: true; text: centerPill.isCalOpen ? "Weather Forecast" : (({ "net": "Network", "bt": "Bluetooth", "tray": "System Tray Apps", "battery": "Battery Details", "sound": "Audio Output", "mic": "Audio Input", "display": "Display", "rec": "Screen Recorder", "cpu": "System Info", "power": "Power Menu" })[root.sysSubmenu] || "") }
+            QsChip { text: "‹"; implicitWidth: 24; implicitHeight: 24; fontSize: 14; onChipClicked: root.openSubmenu("") }
+            QsText { Layout.fillWidth: true; font.pixelSize: 13; font.bold: true; text: ({ "net": "Network", "bt": "Bluetooth", "tray": "System Tray Apps", "battery": "Battery Details", "sound": "Audio Output", "mic": "Audio Input", "display": "Display", "rec": "Screen Recorder", "cpu": "System Info", "power": "Power Menu" })[root.sysSubmenu] || "" }
             Rectangle {
-              visible: centerPill.isSysOpen && ((root.sysSubmenu === "net" && root.ethIface !== "") || (root.sysSubmenu === "bt" && root.hasBtAdapter) || root.sysSubmenu === "sound" || root.sysSubmenu === "mic")
+              visible: (root.sysSubmenu === "net" && root.ethIface !== "") || (root.sysSubmenu === "bt" && root.hasBtAdapter) || root.sysSubmenu === "sound" || root.sysSubmenu === "mic"
               implicitWidth: 36; implicitHeight: 18; radius: 9
               property bool isOn: root.sysSubmenu === "net" ? root.ethConnected : (root.sysSubmenu === "bt" ? root.btEnabled : (root.sysSubmenu === "sound" ? !root.outMuted : !root.micMuted))
               color: isOn ? root.color4 : root.subtleFillHover
               Rectangle { width: 12; height: 12; radius: 6; anchors.verticalCenter: parent.verticalCenter; x: parent.isOn ? 20 : 4; color: parent.isOn ? root.bg : root.fg; Behavior on x { NumberAnimation { duration: 120 } } }
               MouseArea { anchors.fill: parent; onClicked: { if (root.sysSubmenu === "net") root.toggleEthernet(); else if (root.sysSubmenu === "bt") root.toggleBluetooth(); else root.toggleAudioMute(root.sysSubmenu === "mic") } }
             }
-            QsChip { visible: centerPill.isSysOpen && root.sysSubmenu === "rec"; implicitHeight: 24; fontSize: 11; bgCol: root.isRecording ? root.color1 : root.color4; textCol: root.bg; text: root.isRecording ? "󰓛 Stop" : "󰻂 Start"; onChipClicked: root.toggleRecording() }
-            QsChip { visible: centerPill.isSysOpen && root.sysSubmenu === "power"; implicitHeight: 24; fontSize: 11; bgCol: root.color1; textCol: root.bg; text: "󰐥 Poweroff"; onChipClicked: root.execPower("poweroff") }
+            QsChip { visible: root.sysSubmenu === "rec"; implicitHeight: 24; fontSize: 11; bgCol: root.isRecording ? root.color1 : root.color4; textCol: root.bg; text: root.isRecording ? "󰓛 Stop" : "󰻂 Start"; onChipClicked: root.toggleRecording() }
+            QsChip { visible: root.sysSubmenu === "power"; implicitHeight: 24; fontSize: 11; bgCol: root.color1; textCol: root.bg; text: "󰐥 Poweroff"; onChipClicked: root.execPower("poweroff") }
           }
         }
 
@@ -1359,56 +1503,41 @@ except Exception:
         ColumnLayout {
           id: calCardCol; visible: centerPill.isHoverPreview || centerPill.isCalOpen
           anchors { top: topPillBar.bottom; left: parent.left; right: parent.right; leftMargin: 10; rightMargin: 10; topMargin: 2 } spacing: 8
+
           Item {
             id: calPreviewBox; visible: root.calSubmenu === ""; Layout.fillWidth: true; implicitHeight: calInnerCol.implicitHeight
             ColumnLayout {
               id: calInnerCol; anchors { left: parent.left; right: parent.right } spacing: 6
-              RowLayout {
-                Layout.fillWidth: true
-                QsChip { visible: centerPill.isCalOpen; text: "‹"; implicitWidth: 24; implicitHeight: 24; fontSize: 14; onChipClicked: btn => { if (btn === Qt.RightButton) root.setPanel("system"); else { if (root.calMonth === 0) { root.calMonth = 11; root.calYear-- } else root.calMonth--; root.updateCalendar() } } }
-                QsText { Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; text: Qt.formatDate(new Date(root.calYear, root.calMonth, 1), "MMMM yyyy"); color: root.color4; font.pixelSize: 13; font.bold: true }
-                QsChip { visible: centerPill.isCalOpen; text: "›"; implicitWidth: 24; implicitHeight: 24; fontSize: 14; onChipClicked: btn => { if (btn === Qt.RightButton) root.setPanel("system"); else { if (root.calMonth === 11) { root.calMonth = 0; root.calYear++ } else root.calMonth++; root.updateCalendar() } } }
-              }
+              QsText { visible: centerPill.isHoverPreview; Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; text: Qt.formatDate(new Date(root.calYear, root.calMonth, 1), "MMMM yyyy"); color: root.color4; font.pixelSize: 12; font.bold: true }
               GridLayout {
                 Layout.fillWidth: true; columns: 7; rowSpacing: 4; columnSpacing: 4
                 Repeater { model: ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]; QsText { required property string modelData; Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; text: modelData; color: root.color8; font.pixelSize: 11; font.bold: true } }
                 Repeater {
                   model: root.calendarDays
-                  Rectangle { required property var modelData; Layout.fillWidth: true; implicitHeight: 26; radius: 7; color: modelData.today ? root.color4 : "transparent"; QsText { anchors.centerIn: parent; text: modelData.day; color: modelData.today ? root.bg : root.fg; font.bold: modelData.today } }
+                  Rectangle {
+                    id: dayCell; required property var modelData
+                    property bool hasEv: modelData.iso !== "" && root.calEvents[modelData.iso] !== undefined && root.calEvents[modelData.iso].length > 0
+                    Layout.fillWidth: true; implicitHeight: 28; radius: 7
+                    color: modelData.today ? root.color4 : "transparent"
+                    border.width: (modelData.day !== "" && dayMouse.containsMouse && !modelData.today) ? 1.5 : 0
+                    border.color: root.color4
+                    QsText { anchors { centerIn: parent; verticalCenterOffset: dayCell.hasEv ? -2 : 0 } text: modelData.day; color: modelData.today ? root.bg : root.fg; font.bold: modelData.today }
+                    Rectangle { visible: dayCell.hasEv; width: 4; height: 4; radius: 2; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 3 } color: modelData.today ? root.bg : root.color5 }
+                    MouseArea {
+                      id: dayMouse; anchors.fill: parent; enabled: centerPill.isCalOpen && modelData.day !== ""; hoverEnabled: enabled; acceptedButtons: Qt.LeftButton | Qt.RightButton
+                      onContainsMouseChanged: { if (containsMouse) root.hoveredDateIso = modelData.iso; else if (root.hoveredDateIso === modelData.iso) root.hoveredDateIso = "" }
+                      onClicked: mouse => { if (mouse.button === Qt.RightButton) root.setPanel("system"); else root.openDayView(modelData.iso) }
+                    }
+                  }
                 }
               }
             }
             MouseArea { anchors.fill: parent; visible: centerPill.isHoverPreview; acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton; onClicked: mouse => { if (mouse.button === Qt.LeftButton) root.setPanel("calendar"); else if (mouse.button === Qt.RightButton) root.setPanel("system"); else if (mouse.button === Qt.MiddleButton) root.setPanel("launcher", true) } }
           }
-          QsTile {
-            visible: centerPill.isCalOpen && root.calSubmenu === ""; active: true; accentCol: root.withAlpha(root.color4, 0.2); iconFg: root.color4
-            icon: root.weatherShort.split(" ")[0] || "󰖕"; title: "Today's Weather  •  " + root.weatherShort; sub: root.weatherDetail; subCol: root.fg
-            onTileClicked: { weatherProc.running = true; root.calSubmenu = "weather" }
-          }
+
           ColumnLayout {
-            visible: centerPill.isCalOpen && root.calSubmenu === "weather"; Layout.fillWidth: true; spacing: 8
-            QsTile {
-              active: true; splitIconClick: true; accentCol: root.withAlpha(root.color4, 0.22); iconFg: root.color4
-              icon: root.weatherShort.split(" ")[0] || "󰖕"; title: root.weatherLoc + "  •  " + root.weatherShort; sub: root.weatherDetail; subCol: root.color8; rightText: root.weatherLocPrompt ? "Close" : "Edit"
-              onTileClicked: btn => { if (btn === Qt.RightButton) weatherProc.running = true; else root.weatherLocPrompt = !root.weatherLocPrompt }
-              onIconClicked: weatherProc.running = true
-            }
-            QsPromptBox {
-              id: weatherPromptBox; visible: root.weatherLocPrompt
-              title: "Location (empty = Auto IP)"; placeholder: "City or town name..."; actionText: "Set"; clearText: "Auto"
-              onCancelled: root.weatherLocPrompt = false; onCleared: root.applyWeatherLoc(""); onSubmitted: val => root.applyWeatherLoc(val)
-            }
-            GridLayout {
-              Layout.fillWidth: true; columns: 2; uniformCellWidths: true; rowSpacing: 8; columnSpacing: 8
-              Repeater {
-                model: [{ "icon": "󰖝", "l": "Wind", "v": root.weatherWind }, { "icon": "󰖎", "l": "Humidity", "v": root.weatherHum }, { "icon": "󰖗", "l": "Precip / UV", "v": root.weatherPrecip }, { "icon": "󰥔", "l": "Pressure", "v": root.weatherPress }]
-                QsTile { required property var modelData; Layout.preferredWidth: 1; interactive: false; icon: modelData.icon; iconFg: root.color4; title: modelData.v; sub: modelData.l; subCol: root.color8 }
-              }
-            }
-            Repeater { model: root.weatherForecast; QsTile { required property var modelData; implicitHeight: 44; radius: 12; interactive: false; icon: "󰃭"; iconFg: root.color2; title: modelData.day; rightText: modelData.temps } }
-          }
-          ColumnLayout {
-            visible: centerPill.isCalOpen && root.calSubmenu === ""; Layout.fillWidth: true; spacing: 6
+            visible: centerPill.isCalOpen && root.calSubmenu === "" && notifServer.trackedNotifications.values.length > 0
+            Layout.fillWidth: true; spacing: 6
             RowLayout {
               Layout.fillWidth: true
               QsText { text: "Notifications (" + notifServer.trackedNotifications.values.length + ")"; font.bold: true; Layout.fillWidth: true }
@@ -1416,7 +1545,6 @@ except Exception:
             }
             ListView {
               Layout.fillWidth: true; implicitHeight: Math.min(170, Math.max(54, contentHeight)); clip: true; spacing: 6; model: notifServer.trackedNotifications
-              QsText { anchors.centerIn: parent; visible: notifServer.trackedNotifications.values.length === 0; text: "No active notifications"; color: root.color8; font.pixelSize: 11 }
               delegate: Rectangle {
                 required property var modelData; width: ListView.view.width; height: 54; radius: 12; color: root.color0
                 RowLayout {
@@ -1427,6 +1555,167 @@ except Exception:
                     QsText { text: modelData.body || ""; font.pixelSize: 11; elide: Text.ElideRight; Layout.fillWidth: true }
                   }
                   QsChip { text: "✕"; implicitWidth: 22; implicitHeight: 22; fontSize: 11; boldText: false; onChipClicked: modelData.dismiss() }
+                }
+              }
+            }
+          }
+
+          // Day Submenu (Appointments + Location + Weather Info + Weekly Forecast)
+          ColumnLayout {
+            id: daySubCol; visible: centerPill.isCalOpen && root.calSubmenu === "day"
+            Layout.fillWidth: true; spacing: 8
+            property bool isToday: root.selectedDateIso === root.todayIso
+            property var dayData: root.weatherDays[root.selectedDateIso] || null
+            property var dayEvs: root.calEvents[root.selectedDateIso] || []
+            property var nextDays: root.upcomingDays(root.selectedDateIso)
+
+            // 1. Appointments Box
+            Rectangle {
+              Layout.fillWidth: true; implicitHeight: evInnerCol.implicitHeight + 14; radius: 14; color: root.color0
+              border.width: root.eventInputActive ? 1 : 0; border.color: root.color4
+              ColumnLayout {
+                id: evInnerCol; anchors { top: parent.top; left: parent.left; right: parent.right; margins: 7 } spacing: 5
+                ListView {
+                  visible: daySubCol.dayEvs.length > 0; Layout.fillWidth: true; implicitHeight: Math.min(80, contentHeight); clip: true; spacing: 4; model: daySubCol.dayEvs
+                  delegate: Rectangle {
+                    required property string modelData; required property int index
+                    width: ListView.view.width; height: 24; radius: 7; color: root.subtleFill
+                    RowLayout {
+                      anchors { fill: parent; leftMargin: 8; rightMargin: 4 } spacing: 6
+                      Rectangle { implicitWidth: 5; implicitHeight: 5; radius: 3; color: root.color5 }
+                      QsText { text: modelData; font.pixelSize: 11; elide: Text.ElideRight; Layout.fillWidth: true }
+                      QsChip { text: "✕"; implicitWidth: 18; implicitHeight: 18; fontSize: 9; boldText: false; bgCol: "transparent"; textCol: root.color8; onChipClicked: root.removeCalEvent(root.selectedDateIso, index) }
+                    }
+                  }
+                }
+                RowLayout {
+                  Layout.fillWidth: true; spacing: 6
+                  QsText { text: "󰃭"; color: root.color5; font.pixelSize: 14 }
+                  Item {
+                    Layout.fillWidth: true; implicitHeight: 24
+                    QsText { anchors.fill: parent; verticalAlignment: Text.AlignVCenter; visible: eventAddInput.text === ""; text: "Add appointment..."; color: root.color8; font.pixelSize: 11; elide: Text.ElideRight }
+                    TextInput {
+                      id: eventAddInput; anchors.fill: parent; verticalAlignment: Text.AlignVCenter; color: root.fg; font.family: "JetBrainsMono Nerd Font"; font.pixelSize: 11; clip: true
+                      Keys.onEscapePressed: { text = ""; root.eventInputActive = false }
+                      onAccepted: { root.addCalEvent(root.selectedDateIso, text); text = ""; root.eventInputActive = false }
+                    }
+                    MouseArea { anchors.fill: parent; visible: !root.eventInputActive; onClicked: { root.weatherLocPrompt = false; root.eventInputActive = true } }
+                  }
+                  QsChip { text: "+"; implicitWidth: 22; implicitHeight: 22; fontSize: 13; bgCol: eventAddInput.text.trim() !== "" ? root.color4 : root.subtleFill; textCol: eventAddInput.text.trim() !== "" ? root.bg : root.fg; onChipClicked: { if (eventAddInput.text.trim() !== "") { root.addCalEvent(root.selectedDateIso, eventAddInput.text); eventAddInput.text = ""; root.eventInputActive = false } else { root.weatherLocPrompt = false; root.eventInputActive = true } } }
+                }
+              }
+            }
+
+            // 2. Inline Location Selector
+            Rectangle {
+              Layout.fillWidth: true; implicitHeight: 44; radius: 14; color: root.color0
+              border.width: root.weatherLocPrompt ? 1 : 0; border.color: root.color4
+              RowLayout {
+                anchors { fill: parent; margins: 6 } spacing: 8
+                Rectangle {
+                  implicitWidth: 32; implicitHeight: 32; radius: 9; color: root.weatherLocPrompt ? root.color4 : root.subtleFill
+                  QsText { anchors.centerIn: parent; text: root.weatherLocPrompt ? "󰄬" : "󰏫"; color: root.weatherLocPrompt ? root.bg : root.color4; font.pixelSize: 15; font.bold: true }
+                  MouseArea {
+                    anchors.fill: parent
+                    onClicked: {
+                      if (root.weatherLocPrompt) { let v = locEditInput.text; locEditInput.text = ""; root.applyWeatherLoc(v) }
+                      else { root.eventInputActive = false; locEditInput.text = ""; root.weatherLocPrompt = true }
+                    }
+                  }
+                }
+                Item {
+                  Layout.fillWidth: true; Layout.fillHeight: true
+                  QsText { anchors.fill: parent; verticalAlignment: Text.AlignVCenter; visible: !root.weatherLocPrompt; text: root.weatherFullLoc; font.pixelSize: 11; font.bold: true; elide: Text.ElideRight }
+                  MouseArea { anchors.fill: parent; visible: !root.weatherLocPrompt; onClicked: { root.eventInputActive = false; locEditInput.text = ""; root.weatherLocPrompt = true } }
+                  QsText { anchors.fill: parent; verticalAlignment: Text.AlignVCenter; visible: root.weatherLocPrompt && locEditInput.text === ""; text: "City name or leave empty for localizing"; color: root.color8; font.pixelSize: 10; elide: Text.ElideRight }
+                  TextInput {
+                    id: locEditInput; visible: root.weatherLocPrompt; anchors.fill: parent; verticalAlignment: Text.AlignVCenter
+                    color: root.fg; font.family: "JetBrainsMono Nerd Font"; font.pixelSize: 11; clip: true
+                    Keys.onEscapePressed: { text = ""; root.weatherLocPrompt = false }
+                    onAccepted: { let v = text; text = ""; root.applyWeatherLoc(v) }
+                  }
+                }
+              }
+            }
+
+            // 3. General Weather Info Card
+            Rectangle {
+              Layout.fillWidth: true; implicitHeight: wInfoCol.implicitHeight + 16; radius: 14; color: root.color0
+              ColumnLayout {
+                id: wInfoCol; anchors { top: parent.top; left: parent.left; right: parent.right; margins: 8 } spacing: 8
+                RowLayout {
+                  Layout.fillWidth: true; spacing: 10
+                  Rectangle {
+                    implicitWidth: 38; implicitHeight: 38; radius: 10; color: root.withAlpha(root.color4, 0.2)
+                    QsText { anchors.centerIn: parent; text: daySubCol.dayData ? (daySubCol.isToday ? root.weatherCurrent.icon : daySubCol.dayData.icon) : "󰖕"; color: root.color4; font.pixelSize: 19 }
+                    MouseArea { anchors.fill: parent; onClicked: weatherProc.running = true }
+                  }
+                  ColumnLayout {
+                    Layout.fillWidth: true; spacing: 1
+                    QsText {
+                      font.pixelSize: 13; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true
+                      text: !daySubCol.dayData ? (daySubCol.isToday && root.weatherShort.includes("--") ? "Fetching weather..." : "Forecast unavailable") : (daySubCol.isToday ? (root.weatherCurrent.cond + "  •  " + root.weatherCurrent.temp) : (daySubCol.dayData.cond + "  •  " + daySubCol.dayData.max + " / " + daySubCol.dayData.min))
+                    }
+                    QsText {
+                      color: root.color8; font.pixelSize: 10; elide: Text.ElideRight; Layout.fillWidth: true
+                      text: !daySubCol.dayData ? "Forecast available for today and the next 13 days" : (daySubCol.isToday ? ("Feels " + root.weatherCurrent.feels + "  •  " + daySubCol.dayData.min + " / " + daySubCol.dayData.max) : ("Feels " + daySubCol.dayData.fmin + " / " + daySubCol.dayData.fmax))
+                    }
+                  }
+                }
+                GridLayout {
+                  visible: daySubCol.dayData !== null; Layout.fillWidth: true; columns: 2; uniformCellWidths: true; rowSpacing: 6; columnSpacing: 6
+                  Repeater {
+                    model: !daySubCol.dayData ? [] : (daySubCol.isToday ? [
+                      { "i": "󰖝", "v": root.weatherCurrent.wind, "l": "Wind" },
+                      { "i": "󰖎", "v": root.weatherCurrent.hum, "l": "Humidity" },
+                      { "i": "󰖗", "v": root.weatherCurrent.precip, "l": "Precip / UV" },
+                      { "i": "󰥔", "v": root.weatherCurrent.press, "l": "Pressure" }
+                    ] : [
+                      { "i": "󰖝", "v": daySubCol.dayData.wind, "l": "Wind max" },
+                      { "i": "󰖗", "v": daySubCol.dayData.rain, "l": "Precip" },
+                      { "i": "󰖙", "v": daySubCol.dayData.uv, "l": "UV max" },
+                      { "i": "󰖜", "v": daySubCol.dayData.sun, "l": "Sun" }
+                    ])
+                    Rectangle {
+                      required property var modelData; Layout.fillWidth: true; Layout.preferredWidth: 1; implicitHeight: 36; radius: 10; color: root.subtleFill
+                      RowLayout {
+                        anchors { fill: parent; leftMargin: 8; rightMargin: 8 } spacing: 7
+                        QsText { text: modelData.i; color: root.color4; font.pixelSize: 14 }
+                        ColumnLayout {
+                          Layout.fillWidth: true; spacing: 0
+                          QsText { text: modelData.v; font.pixelSize: 10; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
+                          QsText { text: modelData.l; color: root.color8; font.pixelSize: 9; elide: Text.ElideRight; Layout.fillWidth: true }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+              MouseArea { anchors.fill: parent; enabled: root.weatherLocPrompt || root.eventInputActive; onClicked: { root.weatherLocPrompt = false; root.eventInputActive = false } }
+            }
+
+            // 4. Weekly Forecast Card (days after selected day)
+            Rectangle {
+              visible: daySubCol.nextDays.length > 0; Layout.fillWidth: true; implicitHeight: 86; radius: 14; color: root.color0
+              RowLayout {
+                anchors { fill: parent; margins: 6 } spacing: 4
+                Repeater {
+                  model: daySubCol.nextDays
+                  Rectangle {
+                    required property var modelData; Layout.fillWidth: true; Layout.fillHeight: true; radius: 10
+                    color: fDayMouse.containsMouse ? root.subtleFillHover : root.subtleFill
+                    ColumnLayout {
+                      anchors.centerIn: parent; spacing: 2
+                      QsText { Layout.alignment: Qt.AlignHCenter; text: modelData.label; color: root.color8; font.pixelSize: 9; font.bold: true }
+                      QsText { Layout.alignment: Qt.AlignHCenter; text: modelData.icon; color: root.color4; font.pixelSize: 16 }
+                      QsText { Layout.alignment: Qt.AlignHCenter; text: modelData.max; font.pixelSize: 10; font.bold: true }
+                      QsText { Layout.alignment: Qt.AlignHCenter; text: modelData.min; color: root.color8; font.pixelSize: 9 }
+                    }
+                    MouseArea {
+                      id: fDayMouse; anchors.fill: parent; hoverEnabled: true
+                      onClicked: { if (root.weatherLocPrompt || root.eventInputActive) { root.weatherLocPrompt = false; root.eventInputActive = false; return } root.openDayView(modelData.iso) }
+                    }
+                  }
                 }
               }
             }
