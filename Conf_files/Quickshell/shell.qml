@@ -1422,7 +1422,6 @@ except Exception:
            id: compactClockRow; anchors.centerIn: parent; spacing: 8
            Rectangle { visible: notifServer.trackedNotifications.values.length > 0; implicitWidth: 7; implicitHeight: 7; radius: 4; color: root.color2 }
            QsText { text: root.timeStr; font.pixelSize: 13; font.bold: true }
-           QsText { text: "•"; color: root.color8 }
            QsText { text: root.dateStr; color: root.color4; font.pixelSize: 13; font.bold: true }
            QsText { text: root.weatherShort; font.pixelSize: 13; font.bold: true }
          }
