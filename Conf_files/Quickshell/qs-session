@@ -1,17 +1,25 @@
 #!/bin/bash
 AUTOLOGIN_USER="__USER__"
+is_systemd() { [[ -d /run/systemd/system ]]; }
 
-if [[ "${1:-}" == "--autologin" || ( "$EUID" -eq 0 && "${1:-}" != "--switch" ) ]]; then
+if [[ "${1:-}" == "--autologin" || ( "$EUID" -eq 0 && "${1:-}" != "--switch" && "${1:-}" != "--pipewire" && "${1:-}" != "--clipboard" ) ]]; then
 	id "$AUTOLOGIN_USER" >/dev/null 2>&1 || AUTOLOGIN_USER="__USER__"
 	exec /bin/login -f "$AUTOLOGIN_USER"
 elif [[ "${1:-}" == "--switch" ]]; then
+	[[ "$EUID" -eq 0 ]] || exit 1
 	target_user="${2,,}"
-	[[ -n "$target_user" ]] && id "$target_user" >/dev/null 2>&1 || exit 1
-	if [[ ! -f "/home/$target_user/.config/quickshell/shell.qml" && -d /etc/skel/.config ]]; then
-		mkdir -p "/home/$target_user/.config" "/home/$target_user/Pictures/Screenshots" "/home/$target_user/Videos/Recordings"
-		cp -r /etc/skel/.config/* "/home/$target_user/.config/" 2>/dev/null || true
-		sed -i "s|/home/[^/\"]*|/home/$target_user|g" "/home/$target_user/.config/quickshell/colors.json" "/home/$target_user/.config/qt6ct/qt6ct.conf" "/home/$target_user/.config/swappy/config" 2>/dev/null || true
-		chown -hR "$target_user":users "/home/$target_user" 2>/dev/null || chown -hR "$target_user":"$target_user" "/home/$target_user" 2>/dev/null || true
+	[[ "$target_user" =~ ^[a-z_][a-z0-9_-]*$ ]] || exit 1
+	target_uid=$(id -u "$target_user" 2>/dev/null) || exit 1
+	(( target_uid >= 1000 && target_uid < 60000 )) && [[ "$target_user" != "nobody" && "$target_user" != "greeter" ]] || exit 1
+	target_gid=$(id -g "$target_user" 2>/dev/null) || exit 1
+	target_home=$(getent passwd "$target_user" | cut -d: -f6)
+	[[ -n "$target_home" && -d "$target_home" ]] || exit 1
+
+	if [[ ! -f "$target_home/.config/quickshell/shell.qml" && -d /etc/skel/.config ]]; then
+		mkdir -p "$target_home/.config" "$target_home/Pictures/Screenshots" "$target_home/Videos/Recordings"
+		cp -rn /etc/skel/.config/. "$target_home/.config/" 2>/dev/null || true
+		sed -i "s|/home/[^/\"]*|$target_home|g" "$target_home/.config/quickshell/colors.json" "$target_home/.config/qt6ct/qt6ct.conf" "$target_home/.config/swappy/config" 2>/dev/null || true
+		chown -hR "$target_user:$target_gid" "$target_home/.config" "$target_home/Pictures" "$target_home/Videos" 2>/dev/null || true
 	fi
 	sed -i "s|^AUTOLOGIN_USER=.*|AUTOLOGIN_USER=\"$target_user\"|" /usr/bin/qs-session
 	if [[ -f /etc/greetd/config.toml ]]; then sed -i "s|^user = .*|user = \"$target_user\"|" /etc/greetd/config.toml; fi
@@ -26,63 +34,70 @@ elif [[ "${1:-}" == "--switch" ]]; then
 	for s6f in /etc/s6/sv/tty1-srv/conf /etc/s6/current/service/tty1-srv/run; do
 		if [[ -f "$s6f" ]] && ! grep -q "qs-session" "$s6f"; then sed -i -E "s|^(ARGS=[\"]?)|\1-n -l /usr/bin/qs-session |; s|(agetty[[:space:]]+)|\1-n -l /usr/bin/qs-session |" "$s6f"; fi
 	done
-	if command -v systemctl >/dev/null 2>&1; then
+	if is_systemd; then
 		mkdir -p /etc/systemd/system/getty@tty1.service.d
 		printf "[Service]\nExecStart=\nExecStart=-/sbin/agetty -n -l /usr/bin/qs-session --noclear %%I \$TERM\n" > /etc/systemd/system/getty@tty1.service.d/autologin.conf
+		systemctl daemon-reload 2>/dev/null || true
 	fi
-	touch "/tmp/qs_unlocked_$target_user"
-	chown "$target_user":users "/tmp/qs_unlocked_$target_user" 2>/dev/null || chown "$target_user":"$target_user" "/tmp/qs_unlocked_$target_user" 2>/dev/null || true
+	install -d -m 0755 /run/qs-session
+	install -d -m 0700 -o "$target_user" -g "$target_gid" "/run/qs-session/$target_user"
+	install -m 0600 -o "$target_user" -g "$target_gid" /dev/null "/run/qs-session/$target_user/unlocked"
 	exit 0
 elif [[ "${1:-}" == "--pipewire" ]]; then
 	dbus-update-activation-environment --all 2>/dev/null || true
-	command -v systemctl >/dev/null 2>&1 && exit 0
-	exec 9>"/tmp/pw_start_$UID.lock"
+	is_systemd && exit 0
+	rt="${XDG_RUNTIME_DIR:-/run/user/$UID}"
+	exec 9>"$rt/pw_start.lock"
 	flock -n 9 || exit 0
 	if ! pgrep -u "$UID" -x pipewire >/dev/null; then
-		pipewire >/dev/null 2>&1 &
-		for _ in {1..40}; do [[ -S "/run/user/$UID/pipewire-0" ]] && break; sleep 0.05; done
+		pipewire >/dev/null 2>&1 9>&- &
+		for _ in {1..40}; do [[ -S "$rt/pipewire-0" ]] && break; sleep 0.05; done
 	fi
-	pgrep -u "$UID" -x wireplumber >/dev/null || wireplumber >/dev/null 2>&1 &
-	pgrep -u "$UID" -x pipewire-pulse >/dev/null || pipewire-pulse >/dev/null 2>&1 &
-	for _ in {1..40}; do [[ -S "/run/user/$UID/pulse/native" ]] && break; sleep 0.05; done
+	if ! pgrep -u "$UID" -x wireplumber >/dev/null; then wireplumber >/dev/null 2>&1 9>&- & fi
+	if ! pgrep -u "$UID" -x pipewire-pulse >/dev/null; then pipewire-pulse >/dev/null 2>&1 9>&- & fi
+	for _ in {1..40}; do [[ -S "$rt/pulse/native" ]] && break; sleep 0.05; done
 	exit 0
 elif [[ "${1:-}" == "--clipboard" ]]; then
-	if command -v spice-vdagent >/dev/null 2>&1 && lspci 2>/dev/null | grep -qiE "Virtio|QXL"; then
-		pkill -x spice-vdagent 2>/dev/null
+	pci_out=$(lspci 2>/dev/null || true)
+	if command -v spice-vdagent >/dev/null 2>&1 && grep -qiE "Virtio|QXL" <<< "$pci_out"; then
+		pkill -u "$UID" -x spice-vdagent 2>/dev/null || true
 		exec spice-vdagent
+	fi
+	is_vmware=0; is_vbox=0
+	if command -v vmtoolsd >/dev/null 2>&1 && grep -qi "VMware" <<< "$pci_out"; then
+		is_vmware=1
+		pkill -u "$UID" -f "vmtoolsd -n vmusr" 2>/dev/null || true
+		for _ in {1..40}; do [[ -n "${DISPLAY:-}" && -S "/tmp/.X11-unix/X${DISPLAY#:}" ]] && break; sleep 0.1; done
+		xclip -o -selection clipboard >/dev/null 2>&1 || true
+		sleep 0.3
+		GDK_BACKEND=x11 vmtoolsd -n vmusr >/dev/null 2>&1 &
+	elif command -v VBoxClient >/dev/null 2>&1 && grep -qiE "VirtualBox|InnoTek" <<< "$pci_out"; then
+		is_vbox=1
+		pkill -u "$UID" -x VBoxClient 2>/dev/null || true
+		sleep 1
+		VBoxClient --clipboard >/dev/null 2>&1 &
 	else
-		is_vmware=0
-		if command -v vmtoolsd >/dev/null 2>&1 && lspci 2>/dev/null | grep -qi "VMware"; then
-			is_vmware=1
+		exit 0
+	fi
+	command -v xclip >/dev/null 2>&1 && command -v wl-paste >/dev/null 2>&1 && command -v wl-copy >/dev/null 2>&1 || exit 0
+	old_x=""; old_w=""; last_ts=${EPOCHSECONDS:-0}
+	while sleep 0.5; do
+		pgrep -u "$UID" -x "niri|Hyprland" >/dev/null || exit 0
+		now_ts=${EPOCHSECONDS:-0}
+		if (( is_vmware == 1 && now_ts - last_ts > 5 )); then
 			pkill -u "$UID" -f "vmtoolsd -n vmusr" 2>/dev/null || true
-			for _ in {1..40}; do [[ -n "${DISPLAY:-}" && -S "/tmp/.X11-unix/X${DISPLAY#:}" ]] && break; sleep 0.1; done
-			xclip -o -selection clipboard >/dev/null 2>&1 || true
 			sleep 0.3
 			GDK_BACKEND=x11 vmtoolsd -n vmusr >/dev/null 2>&1 &
-		elif command -v VBoxClient >/dev/null 2>&1; then
-			pkill -x VBoxClient 2>/dev/null || true
-			sleep 1
-			VBoxClient --clipboard >/dev/null 2>&1 &
 		fi
-		old_x=""; old_w=""; last_ts=${EPOCHSECONDS:-0}
-		while sleep 0.5; do
-			pgrep -u "$UID" -x "niri|Hyprland" >/dev/null || exit 0
-			now_ts=${EPOCHSECONDS:-0}
-			if (( is_vmware == 1 && now_ts - last_ts > 5 )); then
-				pkill -u "$UID" -f "vmtoolsd -n vmusr" 2>/dev/null || true
-				sleep 0.3
-				GDK_BACKEND=x11 vmtoolsd -n vmusr >/dev/null 2>&1 &
-			fi
-			last_ts=$now_ts
-			x=$(xclip -o -selection clipboard -t UTF8_STRING 2>/dev/null || true)
-			w=$(wl-paste -n 2>/dev/null || true)
-			if [[ -n "$x" && "$x" != "$old_x" ]]; then
-				old_x="$x"; old_w="$x"; printf "%s" "$x" | wl-copy
-			elif [[ -n "$w" && "$w" != "$old_w" ]]; then
-				old_w="$w"; old_x="$w"; printf "%s" "$w" | xclip -selection clipboard
-			fi
-		done
-	fi
+		last_ts=$now_ts
+		x=$(xclip -o -selection clipboard -t UTF8_STRING 2>/dev/null || true)
+		w=$(wl-paste -n -t "text/plain;charset=utf-8" 2>/dev/null || true)
+		if [[ -n "$x" && "$x" != "$old_x" ]]; then
+			old_x="$x"; old_w="$x"; printf "%s" "$x" | wl-copy
+		elif [[ -n "$w" && "$w" != "$old_w" ]]; then
+			old_w="$w"; old_x="$w"; printf "%s" "$w" | xclip -i -selection clipboard >/dev/null 2>&1
+		fi
+	done
 	exit 0
 fi
 
@@ -90,19 +105,19 @@ cleanup_session() {
 	rm -f "/tmp/qs_lock_active_$UID" 2>/dev/null || true
 	pkill -u "$UID" -x "quickshell|waybar|swaync|hyprpaper|awww-daemon|fuzzel|hypridle|wlsunset|wf-recorder" 2>/dev/null || true
 	pkill -u "$UID" -f "[t]heming --daemon|[q]s-session --clipboard" 2>/dev/null || true
-	command -v systemctl >/dev/null 2>&1 || pkill -u "$UID" -x "wireplumber|pipewire-pulse|pipewire" 2>/dev/null || true
+	is_systemd || pkill -u "$UID" -x "wireplumber|pipewire-pulse|pipewire" 2>/dev/null || true
 }
 cleanup_session
 trap cleanup_session EXIT INT TERM
 
 if [[ ! -f "$HOME/.config/niri/config.kdl" && ! -f "$HOME/.config/hypr/hyprland.conf" && -d /etc/skel/.config ]]; then
 	mkdir -p "$HOME/.config" "$HOME/Pictures/Screenshots" "$HOME/Videos/Recordings"
-	cp -rn /etc/skel/.config/* "$HOME/.config/" 2>/dev/null || true
-	sed -i "s|/home/[^/\"]*|/home/$USER|g" "$HOME/.config/quickshell/colors.json" "$HOME/.config/qt6ct/qt6ct.conf" "$HOME/.config/swappy/config" 2>/dev/null || true
+	cp -rn /etc/skel/.config/. "$HOME/.config/" 2>/dev/null || true
+	sed -i "s|/home/[^/\"]*|$HOME|g" "$HOME/.config/quickshell/colors.json" "$HOME/.config/qt6ct/qt6ct.conf" "$HOME/.config/swappy/config" 2>/dev/null || true
 fi
 
-if [[ -f "/tmp/qs_unlocked_$USER" ]]; then
-	rm -f "/tmp/qs_unlocked_$USER"
+if [[ -f "/run/qs-session/$USER/unlocked" ]]; then
+	rm -f "/run/qs-session/$USER/unlocked"
 	export QS_START_LOCKED=0
 elif [[ "${1:-}" == "--locked" ]]; then
 	export QS_START_LOCKED=1
