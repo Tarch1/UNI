@@ -59,6 +59,7 @@ ShellRoot {
 		implicitHeight: Math.min(maxHeight, scCol.implicitHeight)
 		contentWidth: width; contentHeight: scCol.implicitHeight
 		interactive: contentHeight > height; clip: true; boundsBehavior: Flickable.StopAtBounds
+		onVisibleChanged: { if (!visible) contentY = 0 }
 		ColumnLayout { id: scCol; width: scRoot.width; spacing: 8 }
 	}
 
@@ -67,11 +68,11 @@ ShellRoot {
 		property real pct: 0
 		property color strokeCol: root.color4
 		property color trackCol: root.subtleFillHover
-		onPctChanged: requestPaint()
-		onStrokeColChanged: requestPaint()
-		onTrackColChanged: requestPaint()
-		onWidthChanged: requestPaint()
-		onHeightChanged: requestPaint()
+		onPctChanged: { if (visible) requestPaint() }
+		onStrokeColChanged: { if (visible) requestPaint() }
+		onTrackColChanged: { if (visible) requestPaint() }
+		onWidthChanged: { if (visible) requestPaint() }
+		onHeightChanged: { if (visible) requestPaint() }
 		onVisibleChanged: { if (visible) requestPaint() }
 		onPaint: {
 			var ctx = getContext("2d"); ctx.reset()
@@ -364,7 +365,7 @@ ShellRoot {
 	property color subtleFillHover: isLightTheme ? Qt.rgba(0, 0, 0, 0.13) : Qt.rgba(1, 1, 1, 0.14)
 	property color cardHoverCol: isLightTheme ? Qt.darker(color0, 1.06) : Qt.lighter(color0, 1.12)
 
-	property bool barVisible: true
+	property bool barVisible: true; property var activeScreen: null
 	property string centerMode: "none"; property string sysSubmenu: ""; property string calSubmenu: ""
 	property bool screenLocked: isInitialLogin; property bool wsExpanded: false
 	property int lastActiveWs: 1; property string lastWsSignature: ""
@@ -384,9 +385,8 @@ ShellRoot {
 	property string timeStr: Qt.formatDateTime(sysClock.date, "HH:mm")
 	property string dateStr: Qt.formatDateTime(sysClock.date, "dd MMM")
 	property string lockDateFormatted: Qt.formatDateTime(sysClock.date, "dddd, MMMM d").toUpperCase()
-	property string weatherShort: "󰖕 --°C"; property string weatherDetail: "Fetching weather..."
-	property string prevWeatherDetail: ""; property bool weatherGotOutput: false
-	property string weatherLoc: "Local Weather"; property string weatherFullLoc: "Local Weather"
+	property string weatherShort: "󰖕 --°C"; property bool weatherLoading: false
+	property string weatherFullLoc: "Local Weather"
 	property var weatherCurrent: ({ "icon": "󰖕", "cond": "Fetching...", "temp": "--°C", "feels": "--°C", "wind": "-- km/h", "hum": "--%", "precip": "0.0 mm • UV 0", "press": "1013 hPa" })
 	property var weatherDays: ({})
 	property bool weatherLocPrompt: false; property string weatherLocCmd: ""; property bool eventInputActive: false
@@ -437,8 +437,8 @@ ShellRoot {
 	property bool isSwitchingUser: !isGreeterMode && selectedUser !== currentSessionUser
 	property bool authError: false; property bool authBusy: false; property bool lockPromptActive: false; property string pendingPassword: ""
 	property bool showLiveLockWall: animWallpapers && cfgLockKeepAnimated && (isVideoFile || isAnimatedGif)
-	property string lockWeatherMain: { let c = (weatherDetail.split("•")[0] || "").trim(); return weatherShort + (c !== "" && !c.includes("Fetching") && !c.includes("Updating") ? ("   •   " + c) : "") }
-	property string lockWeatherSub: { let p = weatherDetail.split("•"); return p.length < 4 ? "" : (p[1].trim() + "   •   󰖝 " + p[2].replace("Wind:", "").trim() + "   •   󰖎 " + p[3].replace("Hum:", "").trim()) }
+	property string lockWeatherMain: weatherShort + (!weatherShort.includes("--") && weatherCurrent.cond ? ("   •   " + weatherCurrent.cond) : "")
+	property string lockWeatherSub: weatherShort.includes("--") ? "" : ("Temp: " + weatherCurrent.temp + " (Feels " + weatherCurrent.feels + ")   •   󰖝 " + weatherCurrent.wind + "   •   󰖎 " + weatherCurrent.hum)
 	property var activePlayer: {
 		let list = Mpris.players.values
 		if (!list || list.length === 0) return null
@@ -491,15 +491,15 @@ ShellRoot {
 		let dt = dateFromIso(selectedDateIso); dt.setDate(dt.getDate() + delta)
 		openDayView(isoFromDate(dt))
 	}
-	function dayWeatherBadge(iso) {
+	function dayWeatherBadge(iso, days) {
 		if (!iso || iso === todayIso) return weatherShort
-		let d = weatherDays[iso]
+		let d = (days || weatherDays)[iso]
 		return d ? (d.icon + " " + d.max) : "󰖕 --"
 	}
-	function upcomingDays(iso) {
-		let base = dateFromIso(iso), res = []
+	function upcomingDays(iso, days) {
+		let base = dateFromIso(iso), src = days || weatherDays, res = []
 		for (let i = 1; i <= 6; i++) {
-			let dt = new Date(base.getFullYear(), base.getMonth(), base.getDate() + i), k = isoFromDate(dt), d = weatherDays[k]
+			let dt = new Date(base.getFullYear(), base.getMonth(), base.getDate() + i), k = isoFromDate(dt), d = src[k]
 			if (d) res.push({ "iso": k, "label": Qt.formatDate(dt, "ddd dd"), "icon": d.icon, "max": d.max, "min": d.min })
 		}
 		return res
@@ -571,10 +571,8 @@ ShellRoot {
 	function cycleUser(step) { if (usersList.length <= 1) return; let n = usersList.length; selectedUserIdx = (selectedUserIdx + (step % n) + n) % n; authError = false; lockPromptActive = true }
 	function checkFirstRunNiri() { if (!firstRunDone && !isHyprland && !screenLocked) { firstRunDone = true; saveJsonBool("firstRunDone", true, "sleep 0.6 && niri msg action show-hotkey-overlay >/dev/null 2>&1 & ") } }
 	function applyWeatherLoc(val) {
-		let v = String(val || "").trim(); weatherLocPrompt = false
-		if (weatherDetail !== "Updating weather...") prevWeatherDetail = weatherDetail
-		weatherGotOutput = false
-		weatherLocCmd = (v === "" || v.toLowerCase() === "auto") ? "AUTO" : ("SET:" + v); weatherDetail = "Updating weather..."
+		let v = String(val || "").trim(); weatherLocPrompt = false; weatherLoading = true
+		weatherLocCmd = (v === "" || v.toLowerCase() === "auto") ? "AUTO" : ("SET:" + v)
 		if (weatherProc.running) weatherProc.running = false
 		weatherProc.running = true
 	}
@@ -811,13 +809,22 @@ ShellRoot {
 
 	Process {
 		id: overviewPoll
-		command: ["bash", "-c", "
-			cmd=\"\"; m=\"\"
-			if [[ -n \"$HYPRLAND_INSTANCE_SIGNATURE\" ]]; then cmd=\"hyprctl clients -j\"; m=\"h\"
-			elif [[ -n \"$NIRI_SOCKET\" ]]; then cmd=\"niri msg -j windows\"; m=\"n\"; fi
-			[[ -n \"$cmd\" ]] && $cmd 2>/dev/null | awk -v m=\"$m\" 'function j(s,k,r){if(!match(s,\"\\\"\"k\"\\\":[[:space:]]*(\\\"[^\\\"]*\\\"|[0-9-]+)\"))return \"\";r=substr(s,RSTART,RLENGTH);sub(/^\"[^\"]*\":[[:space:]]*/,\"\",r);gsub(/^\"|\"$/,\"\",r);return r} BEGIN{RS=\"}\"} m==\"h\"&&/\"address\":/{a=j($0,\"address\");w=j($0,\"id\");if(w+0>0&&a!=\"\")printf \"%s^%s^%s^%s;\",w,j($0,\"class\"),j($0,\"title\"),a} m==\"n\"&&/\"id\":/{i=j($0,\"id\");if(i!=\"\")printf \"%s^%s^%s^%s;\",j($0,\"workspace_id\"),j($0,\"app_id\"),j($0,\"title\"),i}'
-		"]
-		stdout: SplitParser { onRead: data => { root.overviewWindows = root.parseList(data.trim(), 4, f => f[3] !== "" ? ({ "ws": f[0], "app": f[1], "title": f[2], "id": f[3] }) : null) } }
+		command: ["python3", "-c", "
+import json, os, subprocess
+try:
+    if os.environ.get('HYPRLAND_INSTANCE_SIGNATURE'):
+        raw = json.loads(subprocess.check_output(['hyprctl', 'clients', '-j'], stderr=subprocess.DEVNULL))
+        out = [{'ws': str((c.get('workspace') or {}).get('id', '')), 'app': str(c.get('class') or ''), 'title': str(c.get('title') or ''), 'id': str(c.get('address') or '')} for c in raw if ((c.get('workspace') or {}).get('id') or 0) > 0 and c.get('address')]
+    elif os.environ.get('NIRI_SOCKET'):
+        raw = json.loads(subprocess.check_output(['niri', 'msg', '-j', 'windows'], stderr=subprocess.DEVNULL))
+        out = [{'ws': str(w.get('workspace_id') or ''), 'app': str(w.get('app_id') or ''), 'title': str(w.get('title') or ''), 'id': str(w.get('id') or '')} for w in raw if w.get('id') is not None]
+    else:
+        out = []
+    print(json.dumps(out, ensure_ascii=False))
+except Exception:
+    print('[]')
+"]
+		stdout: SplitParser { onRead: data => { try { let a = JSON.parse(data.trim()); if (Array.isArray(a)) root.overviewWindows = a } catch (e) {} } }
 	}
 
 	Process {
@@ -911,7 +918,7 @@ ShellRoot {
 		command: ["bash", "-c", "
 			sub=\"$QS_SUB\"
 			if [[ \"$sub\" == \"net\" ]]; then
-				nets=$(nmcli -t -f IN-USE,SIGNAL,SECURITY,SSID,CHAN,RATE,BARS dev wifi list --rescan no 2>/dev/null | head -n 12 | awk -F: 'length($4)>0 {printf \"%s^%s^%s^%s^Ch %s • %s • %s • %s;\", ($1==\"*\"?\"1\":\"0\"), $2, ($3==\"\"?\"Open\":$3), $4, $5, $6, ($3==\"\"?\"Unsecured\":$3), $7}')
+				nets=$(nmcli -t -f IN-USE,SIGNAL,SECURITY,SSID,CHAN,RATE,BARS dev wifi list --rescan no 2>/dev/null | awk -F: 'length($4)>0 {printf \"%s^%s^%s^%s^Ch %s • %s • %s • %s;\", ($1==\"*\"?\"1\":\"0\"), $2, ($3==\"\"?\"Open\":$3), $4, $5, $6, ($3==\"\"?\"Unsecured\":$3), $7; if(++n>=12) exit}')
 				saved=$(nmcli -t -f NAME,TYPE connection show 2>/dev/null | awk -F: '$2==\"802-11-wireless\"{printf \"%s;\", $1}')
 				printf 'NET:%s\\nSAVED:%s\\n' \"$nets\" \"$saved\"
 			elif [[ \"$sub\" == \"bt\" ]]; then
@@ -956,12 +963,7 @@ ShellRoot {
 	Process {
 		id: weatherProc
 		environment: ({ "QS_WLOC_CMD": root.weatherLocCmd })
-		onExited: {
-			if (!running) {
-				root.weatherLocCmd = ""
-				if (!root.weatherGotOutput && root.weatherDetail === "Updating weather...") root.weatherDetail = root.prevWeatherDetail || "Fetching weather..."
-			}
-		}
+		onExited: { if (!running) { root.weatherLocCmd = ""; root.weatherLoading = false } }
 		command: ["python3", "-c", "
 import json, os, urllib.parse, urllib.request
 def fetch(u, t=7):
@@ -1013,7 +1015,6 @@ try:
     dedup = []
     for x in loc_parts:
         if x and str(x) not in dedup: dedup.append(str(x))
-    loc = dedup[0] if dedup else 'Local Area'
     full_loc = ', '.join(dedup) if dedup else 'Local Area'
     w = fetch('https://api.open-meteo.com/v1/forecast?latitude=' + str(lat) + '&longitude=' + str(lon) + '&current=temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,weather_code,surface_pressure,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,uv_index_max,sunrise,sunset&timezone=auto&forecast_days=14')
     cur, dl = w['current'], w['daily']
@@ -1046,9 +1047,7 @@ try:
             'sun': sr + ' / ' + ss
         }
     out = {
-        'short': icon + ' ' + t_s,
-        'detail': cond + ' • Temp: ' + t_s + ' (Feels ' + f_s + ') • Wind: ' + wind + ' • Hum: ' + hum,
-        'loc': loc, 'fullLoc': full_loc,
+        'short': icon + ' ' + t_s, 'fullLoc': full_loc,
         'current': {'icon': icon, 'cond': cond, 'temp': t_s, 'feels': f_s, 'wind': wind, 'hum': hum, 'precip': precip_v + ' • UV ' + uv0, 'press': press},
         'days': days
     }
@@ -1061,9 +1060,7 @@ except Exception:
 				try {
 					let d = JSON.parse(data.trim())
 					if (d.short) {
-						root.weatherGotOutput = true
-						root.weatherShort = d.short; root.weatherDetail = d.detail || ""
-						root.weatherLoc = d.loc || "Local Area"; root.weatherFullLoc = d.fullLoc || root.weatherLoc
+						root.weatherShort = d.short; root.weatherFullLoc = d.fullLoc || "Local Area"
 						if (d.current) root.weatherCurrent = d.current
 						if (d.days) root.weatherDays = d.days
 					}
@@ -1071,6 +1068,7 @@ except Exception:
 			}
 		}
 	}
+
 	// === NIRI OVERVIEW BACKDROP ===
 	Variants {
 		model: Quickshell.screens
@@ -1322,12 +1320,14 @@ except Exception:
 		QsLayerWin {
 			id: islandWin; visible: root.barVisible && !root.screenLocked
 			property bool panelExpanded: root.centerMode !== "none" || centerPill.isHoverPreview || leftPill.showMediaCard
+			property bool isFocusTarget: root.activeScreen !== null ? (modelData === root.activeScreen) : (modelData === Quickshell.screens[0])
 			WlrLayershell.layer: !panelExpanded ? WlrLayer.Top : WlrLayer.Overlay; WlrLayershell.namespace: "waybar"
-			WlrLayershell.keyboardFocus: (root.centerMode === "launcher" || root.hasTextPrompt) ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+			WlrLayershell.keyboardFocus: ((root.centerMode === "launcher" || root.hasTextPrompt) && isFocusTarget) ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 			margins.top: 8; implicitWidth: Math.min(1080, screen.width); implicitHeight: panelExpanded ? 540 : 48
 
 			MouseArea { anchors.fill: parent; enabled: root.centerMode !== "none"; acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton; onClicked: root.setPanel("none") }
 			function grabKeyboardNow() {
+				if (!isFocusTarget) return
 				if (root.centerMode === "launcher" && !launcherSearchInput.activeFocus) launcherSearchInput.forceActiveFocus()
 				else if (root.wifiPromptSsid !== "") wifiPromptBox.focusInput()
 				else if (root.weatherLocPrompt) locInlineInput.focusInput()
@@ -1335,7 +1335,7 @@ except Exception:
 			}
 			property bool anyPillHovered: leftHover.hovered || centerHover.hovered || rightHover.hovered
 			onAnyPillHoveredChanged: {
-				if (anyPillHovered) { autoCloseTimer.stop(); previewHideTimer.stop() }
+				if (anyPillHovered) { root.activeScreen = modelData; autoCloseTimer.stop(); previewHideTimer.stop() }
 				else {
 					hoverPreviewTimer.stop()
 					if (centerPill.hoverPreviewReady) previewHideTimer.restart()
@@ -1488,11 +1488,11 @@ except Exception:
 								QsText { text: root.timeStr; font.pixelSize: 13; font.bold: true }
 								QsText {
 									color: root.color4; font.pixelSize: 13; font.bold: true
-									text: root.calSubmenu === "day" ? root.fmtLongDate(root.selectedDateIso) : (root.hoveredDateIso !== "" ? root.fmtLongDate(root.hoveredDateIso) : ((root.calMonth === (new Date()).getMonth() && root.calYear === (new Date()).getFullYear()) ? root.fmtLongDate(root.todayIso) : Qt.formatDate(new Date(root.calYear, root.calMonth, 1), "MMMM yyyy")))
+									text: root.calSubmenu === "day" ? root.fmtLongDate(root.selectedDateIso) : (root.hoveredDateIso !== "" ? root.fmtLongDate(root.hoveredDateIso) : ((root.calMonth === sysClock.date.getMonth() && root.calYear === sysClock.date.getFullYear()) ? root.fmtLongDate(root.todayIso) : Qt.formatDate(new Date(root.calYear, root.calMonth, 1), "MMMM yyyy")))
 								}
 								QsText {
 									font.pixelSize: 13; font.bold: true
-									text: root.dayWeatherBadge(root.calSubmenu === "day" ? root.selectedDateIso : (root.hoveredDateIso !== "" ? root.hoveredDateIso : root.todayIso))
+									text: root.dayWeatherBadge(root.calSubmenu === "day" ? root.selectedDateIso : (root.hoveredDateIso !== "" ? root.hoveredDateIso : root.todayIso), root.weatherDays)
 								}
 							}
 							MouseArea {
@@ -1620,7 +1620,7 @@ except Exception:
 						property bool isToday: root.selectedDateIso === root.todayIso
 						property var dayData: root.weatherDays[root.selectedDateIso] || null
 						property var dayEvs: root.calEvents[root.selectedDateIso] || []
-						property var nextDays: root.upcomingDays(root.selectedDateIso)
+						property var nextDays: root.upcomingDays(root.selectedDateIso, root.weatherDays)
 
 						// 1. Appointments Box
 						Rectangle {
@@ -1663,7 +1663,7 @@ except Exception:
 						// 2. Inline Location Selector
 						QsInlineInput {
 							id: locInlineInput
-							displayText: root.weatherFullLoc; placeholder: "City name or leave empty for localizing"
+							displayText: root.weatherLoading ? "Updating location..." : root.weatherFullLoc; placeholder: "City name or leave empty for localizing"
 							editing: root.weatherLocPrompt
 							onEditRequested: { root.eventInputActive = false; root.weatherLocPrompt = true }
 							onCancelled: root.weatherLocPrompt = false
@@ -2006,6 +2006,7 @@ except Exception:
 						QsScrollCol {
 							id: wirelessCol; visible: root.sysSubmenu === "net" || root.sysSubmenu === "bt"; maxHeight: 420; spacing: 8
 							property bool isNet: root.sysSubmenu === "net"
+							onIsNetChanged: contentY = 0
 							property bool hasHw: isNet ? root.hasWifiHw : root.hasBtAdapter
 							property bool isEn: isNet ? root.wifiEnabled : root.btEnabled
 							property var devList: isNet ? (root.wifiEnabled ? root.netList : []) : (root.btEnabled ? root.btList : [])
@@ -2056,7 +2057,7 @@ except Exception:
 								placeholder: "Password for " + root.wifiPromptSsid + "..."
 								editing: true; secret: true
 								onCancelled: root.wifiPromptSsid = ""
-								onSubmitted: val => { root.runAndPoll("nmcli dev wifi connect " + root.shQuote(root.wifiPromptSsid) + " password " + root.shQuote(val)); root.wifiPromptSsid = "" }
+								onSubmitted: val => { if (val !== "") root.runAndPoll("nmcli dev wifi connect " + root.shQuote(root.wifiPromptSsid) + " password " + root.shQuote(val)); root.wifiPromptSsid = "" }
 							}
 							Repeater {
 								model: wirelessCol.visible ? wirelessCol.devList : []
