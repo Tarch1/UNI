@@ -842,7 +842,7 @@ UserSetup () {
 	local uhome="/mnt/home/$UN" ucfg="/mnt/home/$UN/.config" os_l="${OS,,}"
 	CR useradd -m -g users -G wheel,video,audio,storage,input,lp,scanner,power,kvm "$UN"
 	if [[ "$os_l" == "void" ]]; then CR usermod -aG _seatd "$UN" ; fi
-	if [[ "${DM,,}" == "quickshell" && -x /mnt/usr/bin/qs-session ]]; then CR /usr/bin/qs-session --switch "$UN" ; rm -f "/mnt/tmp/qs_unlocked_$UN" ; fi
+	if [[ "${DM,,}" == "quickshell" && -x /mnt/usr/bin/qs-session ]]; then CR /usr/bin/qs-session --switch "$UN" ; rm -f "/mnt/run/qs-session/$UN/unlocked" "/mnt/tmp/qs_unlocked_$UN" ; fi
 	sed -i 's/^#\s*\(%wheel ALL=(ALL:ALL) ALL\)/\1/' /mnt/etc/sudoers
 	for u in "$UN" root; do echo "Choose password for: $u" ; while ! CR passwd "$u"; do echo "Error: Try again..." ; done ; done
 	echo "Copying configuration files..."
@@ -1032,9 +1032,15 @@ UserSetup () {
 			if [[ "$DE" == "Niri" ]]; then
 				if grep -q "environment *{" "$cfg"; then cfg_seds+=( -e '/environment *{/a\\tLIBGL_ALWAYS_SOFTWARE "1"' ) ; else cfg_appends+='\nenvironment {\n\tLIBGL_ALWAYS_SOFTWARE "1"\n}\n' ; fi
 				cfg_appends+='\noutput "Virtual-1" {\n\tmode "1440x900"\n}\n'
+				if [[ "$VM_TYPE" == "vmware" ]]; then
+					cfg_appends+='\nwindow-rule {\n\tmatch app-id="^Vmware-user$"\n\topen-floating true\n\topen-focused false\n\topacity 0.0\n\tdefault-column-width { fixed 1; }\n\tdefault-window-height { fixed 1; }\n\tdefault-floating-position x=0 y=0 relative-to="bottom-right"\n\tfocus-ring { off; }\n\tshadow { off; }\n}\n'
+				fi
 				cfg_seds+=( -e 's/blur true/blur false/g' )
 			else
 				cfg_seds+=( -e '1i monitor=,1440x900@60,auto,1' )
+				if [[ "$VM_TYPE" == "vmware" ]]; then
+					cfg_appends+='\nwindowrule = float on, match:class ^(Vmware-user)$\nwindowrule = no_focus on, match:class ^(Vmware-user)$\nwindowrule = opacity 0.0, match:class ^(Vmware-user)$\nwindowrule = size 1 1, match:class ^(Vmware-user)$\n'
+				fi
 			fi
 			qs_flags+=( "--clipboard" )
 		fi
