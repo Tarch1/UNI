@@ -568,12 +568,12 @@ calibrate_and_apply_colors() {
 			-e "s|inactive-color \"#[0-9a-fA-F]*\"|inactive-color \"$n_c0\"|g" "$HOME/.config/niri/config.kdl"
 	fi
 
-	local icon_thm="Papirus-Dark" dark_fp="true" fp_bg="30"
-	[[ "$theme" == "day" ]] && { icon_thm="Papirus-Light"; dark_fp="false"; fp_bg="222"; }
+	local icon_thm="Papirus-Dark" dark_fp="true"
+	[[ "$theme" == "day" ]] && { icon_thm="Papirus-Light"; dark_fp="false"; }
 	[[ -f "$HOME/.config/qt6ct/qt6ct.conf" ]] && sed -i "s|^icon_theme=.*|icon_theme=$icon_thm|" "$HOME/.config/qt6ct/qt6ct.conf"
 	[[ -f "$HOME/.config/pcmanfm-qt/default/settings.conf" ]] && sed -i "s|^IconThemeName=.*|IconThemeName=$icon_thm|" "$HOME/.config/pcmanfm-qt/default/settings.conf"
 	if [[ -f "$HOME/.config/featherpad/fp.conf" ]]; then
-		sed -i -e "s|^darkColScheme=.*|darkColScheme=$dark_fp|" -e "s|^bgColValue=.*|bgColValue=$fp_bg|" "$HOME/.config/featherpad/fp.conf"
+		sed -i "s|^darkColorScheme=.*|darkColorScheme=$dark_fp|" "$HOME/.config/featherpad/fp.conf"
 	fi
 }
 
