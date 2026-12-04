@@ -1,17 +1,17 @@
 if [ "$(id -u)" -ne 0 ]; then
-    if command -v fortune &>/dev/null && command -v cowthink &>/dev/null; then fortune -c | cowthink -r; fi
-    command -v fastfetch &>/dev/null && fastfetch
+	if command -v fortune &>/dev/null && command -v cowthink &>/dev/null; then fortune -c | cowthink -r; fi
+	command -v fastfetch &>/dev/null && fastfetch
 else
-    command -v fastfetch &>/dev/null && fastfetch
+	command -v fastfetch &>/dev/null && fastfetch
 fi
-timer_now () { date +%s%N; }
-timer_start () { timer_start=${timer_start:-$(timer_now)}; }
+timer_start () { timer_start="${timer_start:-${EPOCHREALTIME/[.,]/}}"; }
 timer_stop () {
-	local delta_ns=$(($(timer_now) - timer_start))
-	local delta_ms=$((delta_ns / 1000000))
-	if ((delta_ms < 1)); then timer_show="$((delta_ns / 1000))us"
+	local now="${EPOCHREALTIME/[.,]/}"
+	local delta_us=$((now - ${timer_start:-now}))
+	local delta_ms=$((delta_us / 1000))
+	if ((delta_ms < 1)); then timer_show="${delta_us}us"
 	elif ((delta_ms < 1000)); then timer_show="${delta_ms}ms"
-	else local sec=$((delta_ms / 1000)); local ms=$((delta_ms % 1000)); timer_show="${sec}.$((ms / 100))s"; fi
+	else timer_show="$((delta_ms / 1000)).$(((delta_ms % 1000) / 100))s"; fi
 	unset timer_start
 }
 set_prompt () {
