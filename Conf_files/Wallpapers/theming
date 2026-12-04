@@ -25,9 +25,10 @@ QS_DIR="$HOME/.config/quickshell"
 QT6_DIR="$HOME/.config/qt6ct/colors"
 KITTY_CONF="$HOME/.config/kitty/colors.conf"
 HYPR_CONF="$HOME/.config/hypr/colors.conf"
-RAW_QS_JSON="/tmp/wallust_raw_${UID:-0}.json"
-PIDFILE="/tmp/theming-${UID:-0}.pid"
-SIL_TMP="/tmp/theming_sil_${UID:-0}_$$.txt"
+RUN_DIR="${XDG_RUNTIME_DIR:-/tmp}"
+RAW_QS_JSON="$RUN_DIR/wallust_raw_${UID:-0}.json"
+PIDFILE="$RUN_DIR/theming-${UID:-0}.pid"
+SIL_TMP="$RUN_DIR/theming_sil_${UID:-0}_$$.txt"
 
 # === CACHE, HASHING & JSON HELPERS ===
 
