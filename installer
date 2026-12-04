@@ -915,7 +915,7 @@ UserSetup () {
 	local qt_act="#ffcdd6f4, #ff282a36, #ff282a36, #ff282a36, #ff1e1e2e, #ff282a36, #ffcdd6f4, #ffcdd6f4, #ffcdd6f4, #ff1e1e2e, #ff282a36, #ff1e1e2e, #ff89b4fa, #ff1e1e2e, #ff89b4fa, #ffcba6f7, #ff282a36, #ffcdd6f4, #ff282a36, #ffcdd6f4, #80cdd6f4"
 	local qt_dis="#ff585b70, #ff282a36, #ff282a36, #ff282a36, #ff1e1e2e, #ff282a36, #ff585b70, #ff585b70, #ff585b70, #ff1e1e2e, #ff282a36, #ff1e1e2e, #ff585b70, #ff1e1e2e, #ff89b4fa, #ffcba6f7, #ff282a36, #ff585b70, #ff282a36, #ff585b70, #80585b70"
 	printf '[System]\nIconThemeName=Papirus-Dark\nFallbackIconThemeName=AdwaitaLegacy\nUseFallbackIconTheme=true\n\n[Window]\nSidePaneMode=places\nAlwaysShowTabs=true\n' > "$ucfg/pcmanfm-qt/default/settings.conf"
-	printf '[main]\nbgColValue=30\ncurLineHighlight=40\ndarkColScheme=true\nfont="JetBrainsMono Nerd Font,10,-1,5,50,0,0,0,0,0"\nhideSearchbar=true\nshowWhiteSpace=false\ntransparent=true\n' > "$ucfg/featherpad/fp.conf"
+	printf '[text]\ndarkColorScheme=true\ndarkBgColorValue=30\nlightBgColorValue=222\nfont="JetBrainsMono Nerd Font,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0"\nshowWhiteSpace=false\n\n[window]\nhideSearchbar=true\n' > "$ucfg/featherpad/fp.conf"
 	printf '[ColorScheme]\nactive_colors=%s\ndisabled_colors=%s\ninactive_colors=%s\n' "$qt_act" "$qt_dis" "$qt_act" > "$ucfg/qt6ct/colors/wallust.conf"
 	printf '[Appearance]\ncolor_scheme_path=/home/%s/.config/qt6ct/colors/wallust.conf\ncustom_palette=true\nicon_theme=Papirus-Dark\nstandard_dialogs=default\nstyle=Fusion\n\n[Fonts]\ngeneral="JetBrainsMono Nerd Font,10,-1,5,50,0,0,0,0,0"\nfixed="JetBrainsMono Nerd Font,10,-1,5,50,0,0,0,0,0"\n' "$UN" > "$ucfg/qt6ct/qt6ct.conf"
 	printf 'include "/usr/share/nano/*.nanorc"\nset linenumbers\n' > /mnt/etc/nanorc
@@ -1013,6 +1013,7 @@ UserSetup () {
 			chmod 755 /mnt/var/cache/quickshell
 			chmod 1777 /mnt/var/cache/quickshell/frames /mnt/var/cache/quickshell/silhouettes
 			[[ -f "$ucfg/quickshell/events.json" ]] || printf '{}' > "$ucfg/quickshell/events.json"
+			[[ -f "$ucfg/quickshell/weather.loc" ]] || : > "$ucfg/quickshell/weather.loc"
 			if CR python3 -c "import onnxruntime, numpy, PIL" &>/dev/null; then
 				echo "Downloading MobileSAM silhouette models (~44 MB)..."
 				local sam_base="https://huggingface.co/Acly/MobileSAM/resolve/main"
