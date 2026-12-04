@@ -276,9 +276,9 @@ DRIVEsel () {
 			pparttype=$(lsblk -dnpo PARTTYPE "$pname" 2>/dev/null | tr -d ' ')
 			if [[ -n "$pfstype" && ! "$pfstype" =~ ^(swap|crypto_LUKS|LVM2_member)$ ]]; then
 				if grep -qs "^$pname " /proc/mounts; then
-					used_str=$(df -h "$pname" 2>/dev/null | awk 'NR==2 {printf "Used: %s / %s (%s)", $3, $2, $5}')
+					used_str=$(df -Ph "$pname" 2>/dev/null | awk 'NR==2 {printf "Used: %s / %s (%s)", $3, $2, $5}')
 				elif mount -o ro "$pname" "$tmp_mnt" 2>/dev/null; then
-					used_str=$(df -h "$tmp_mnt" 2>/dev/null | awk 'NR==2 {printf "Used: %s / %s (%s)", $3, $2, $5}')
+					used_str=$(df -Ph "$tmp_mnt" 2>/dev/null | awk 'NR==2 {printf "Used: %s / %s (%s)", $3, $2, $5}')
 					umount "$tmp_mnt" 2>/dev/null || true
 				fi
 			fi
@@ -512,79 +512,39 @@ SWAPsel () {
 		YesNoSel "Also enable Zram (${_SWAP_ZRAM_GB} GiB compressed RAM, higher priority) alongside hibernation swap?"
 		if [[ "$CC" -eq 1 ]]; then ZRAM=1 ; ZRAM_DIM="$_SWAP_ZRAM_GB" ; fi
 	else
+		local title_tag="" blk_type="partition" blk_name="Partition" sf_loc="root"
+		local blk_opt="Swap Partition (${_SWAP_STD_GB} GiB)" blk_sub="Swap Partition"
 		if [[ "${LVM:-0}" -eq 1 ]]; then
-			MenuSel "swap_choice" "Swap Setup (Hibernation Disabled | LVM)" \
-				"Zram (${_SWAP_ZRAM_GB} GiB compressed RAM - Recommended, zero disk space)" \
-				"LVM Logical Volume (${_SWAP_STD_GB} GiB - vg0/swap)" \
-				"Swapfile (${_SWAP_STD_GB} GiB inside root LV${fs_note})" \
-				"Custom Size Swap (Zram, LVM Logical Volume or Swapfile)" \
-				"None (No swap)"
-			case "$swap_choice" in
-				"Zram"*)     SWAP="zram" ; SWAP_DIM=0 ; ZRAM=1 ; ZRAM_DIM="$_SWAP_ZRAM_GB" ;;
-				"LVM"*)      SWAP="lvm" ; SWAP_DIM="$_SWAP_STD_GB" ;;
-				"Swapfile"*) SWAP="swapfile" ; SWAP_DIM="$_SWAP_STD_GB" ;;
-				"Custom"*)
-					MenuSel "swap_sub" "Select Swap Type for Custom Size" \
-						"Zram (Compressed RAM)" \
-						"LVM Logical Volume (vg0/swap)" \
-						"Swapfile (Inside root LV${fs_note})"
-					case "$swap_sub" in
-						"Zram"*) SWAP="zram" ; SWAP_DIM=0 ; ZRAM=1 ; SWAPSIZEsel "ZRAM_DIM" "$_SWAP_ZRAM_GB" "$_SWAP_ZRAM_MAX_GB" "Zram" ;;
-						"LVM"*)  SWAP="lvm" ; SWAPSIZEsel "SWAP_DIM" "$_SWAP_STD_GB" "$_SWAP_MAX_GB" "Swap" ;;
-						*)       SWAP="swapfile" ; SWAPSIZEsel "SWAP_DIM" "$_SWAP_STD_GB" "$_SWAP_MAX_GB" "Swap" ;;
-					esac
-					;;
-				*)           SWAP="none" ; SWAP_DIM=0 ;;
-			esac
+			title_tag=" | LVM" ; blk_type="lvm" ; blk_name="LVM Logical Volume" ; sf_loc="root LV"
+			blk_opt="LVM Logical Volume (${_SWAP_STD_GB} GiB - vg0/swap)" ; blk_sub="LVM Logical Volume (vg0/swap)"
 		elif [[ "${CRYPT:-0}" -eq 1 ]]; then
-			MenuSel "swap_choice" "Swap Setup (Hibernation Disabled | LUKS)" \
-				"Zram (${_SWAP_ZRAM_GB} GiB compressed RAM - Recommended, zero disk space)" \
-				"Swapfile (${_SWAP_STD_GB} GiB inside cryptroot${fs_note})" \
-				"Ephemeral Swap Partition (${_SWAP_STD_GB} GiB - plain dm-crypt, random key per boot)" \
-				"Custom Size Swap (Zram, Swapfile or Ephemeral Partition)" \
-				"None (No swap)"
-			case "$swap_choice" in
-				"Zram"*)      SWAP="zram" ; SWAP_DIM=0 ; ZRAM=1 ; ZRAM_DIM="$_SWAP_ZRAM_GB" ;;
-				"Swapfile"*)  SWAP="swapfile" ; SWAP_DIM="$_SWAP_STD_GB" ;;
-				"Ephemeral"*) SWAP="partition" ; SWAP_DIM="$_SWAP_STD_GB" ;;
-				"Custom"*)
-					MenuSel "swap_sub" "Select Swap Type for Custom Size" \
-						"Zram (Compressed RAM)" \
-						"Swapfile (Inside cryptroot${fs_note})" \
-						"Ephemeral Swap Partition (plain dm-crypt, random key per boot)"
-					case "$swap_sub" in
-						"Zram"*)     SWAP="zram" ; SWAP_DIM=0 ; ZRAM=1 ; SWAPSIZEsel "ZRAM_DIM" "$_SWAP_ZRAM_GB" "$_SWAP_ZRAM_MAX_GB" "Zram" ;;
-						"Swapfile"*) SWAP="swapfile" ; SWAPSIZEsel "SWAP_DIM" "$_SWAP_STD_GB" "$_SWAP_MAX_GB" "Swap" ;;
-						*)           SWAP="partition" ; SWAPSIZEsel "SWAP_DIM" "$_SWAP_STD_GB" "$_SWAP_MAX_GB" "Swap" ;;
-					esac
-					;;
-				*)            SWAP="none" ; SWAP_DIM=0 ;;
-			esac
-		else
-			MenuSel "swap_choice" "Swap Setup (Hibernation Disabled)" \
-				"Zram (${_SWAP_ZRAM_GB} GiB compressed RAM - Recommended, zero disk space)" \
-				"Swap Partition (${_SWAP_STD_GB} GiB)" \
-				"Swapfile (${_SWAP_STD_GB} GiB inside root${fs_note})" \
-				"Custom Size Swap (Zram, Partition or Swapfile)" \
-				"None (No swap)"
-			case "$swap_choice" in
-				"Zram"*)           SWAP="zram" ; SWAP_DIM=0 ; ZRAM=1 ; ZRAM_DIM="$_SWAP_ZRAM_GB" ;;
-				"Swap Partition"*) SWAP="partition" ; SWAP_DIM="$_SWAP_STD_GB" ;;
-				"Swapfile"*)       SWAP="swapfile" ; SWAP_DIM="$_SWAP_STD_GB" ;;
-				"Custom"*)
-					MenuSel "swap_sub" "Select Swap Type for Custom Size" \
-						"Zram (Compressed RAM)" \
-						"Swap Partition" \
-						"Swapfile (Inside root${fs_note})"
-					case "$swap_sub" in
-						"Zram"*)           SWAP="zram" ; SWAP_DIM=0 ; ZRAM=1 ; SWAPSIZEsel "ZRAM_DIM" "$_SWAP_ZRAM_GB" "$_SWAP_ZRAM_MAX_GB" "Zram" ;;
-						"Swap Partition"*) SWAP="partition" ; SWAPSIZEsel "SWAP_DIM" "$_SWAP_STD_GB" "$_SWAP_MAX_GB" "Swap" ;;
-						*)                 SWAP="swapfile" ; SWAPSIZEsel "SWAP_DIM" "$_SWAP_STD_GB" "$_SWAP_MAX_GB" "Swap" ;;
-					esac
-					;;
-				*)                 SWAP="none" ; SWAP_DIM=0 ;;
-			esac
+			title_tag=" | LUKS" ; blk_type="partition" ; blk_name="Ephemeral Partition" ; sf_loc="cryptroot"
+			blk_opt="Ephemeral Swap Partition (${_SWAP_STD_GB} GiB - plain dm-crypt, random key per boot)"
+			blk_sub="Ephemeral Swap Partition (plain dm-crypt, random key per boot)"
 		fi
+		MenuSel "swap_choice" "Swap Setup (Hibernation Disabled${title_tag})" \
+			"Zram (${_SWAP_ZRAM_GB} GiB compressed RAM - Recommended, zero disk space)" \
+			"$blk_opt" \
+			"Swapfile (${_SWAP_STD_GB} GiB inside ${sf_loc}${fs_note})" \
+			"Custom Size Swap (Zram, ${blk_name} or Swapfile)" \
+			"None (No swap)"
+		case "$swap_choice" in
+			"Zram"*)     SWAP="zram" ; SWAP_DIM=0 ; ZRAM=1 ; ZRAM_DIM="$_SWAP_ZRAM_GB" ;;
+			"$blk_opt")  SWAP="$blk_type" ; SWAP_DIM="$_SWAP_STD_GB" ;;
+			"Swapfile"*) SWAP="swapfile" ; SWAP_DIM="$_SWAP_STD_GB" ;;
+			"Custom"*)
+				MenuSel "swap_sub" "Select Swap Type for Custom Size" \
+					"Zram (Compressed RAM)" \
+					"$blk_sub" \
+					"Swapfile (Inside ${sf_loc}${fs_note})"
+				case "$swap_sub" in
+					"Zram"*)    SWAP="zram" ; SWAP_DIM=0 ; ZRAM=1 ; SWAPSIZEsel "ZRAM_DIM" "$_SWAP_ZRAM_GB" "$_SWAP_ZRAM_MAX_GB" "Zram" ;;
+					"$blk_sub") SWAP="$blk_type" ; SWAPSIZEsel "SWAP_DIM" "$_SWAP_STD_GB" "$_SWAP_MAX_GB" "Swap" ;;
+					*)          SWAP="swapfile" ; SWAPSIZEsel "SWAP_DIM" "$_SWAP_STD_GB" "$_SWAP_MAX_GB" "Swap" ;;
+				esac
+				;;
+			*)           SWAP="none" ; SWAP_DIM=0 ;;
+		esac
 	fi
 }
 ValidateStorage () {
@@ -714,6 +674,13 @@ BOOTLOADERsel () {
 	if [[ "${OS,,}" == "arch" ]]; then bl_options+=( "systemd-boot" "uki" ) ; fi
 	MenuSel "BL" "Select Bootloader" "${bl_options[@]}"
 }
+USERNAMEsel () {
+	while true; do
+		TextPromptSel "UN" "Enter preferred username"
+		if [[ "$UN" =~ ^[a-z_][a-z0-9_-]*$ && ! "$UN" =~ ^(root|nobody|greeter)$ ]]; then break ; fi
+		echo "Invalid username: use lowercase letters, digits, '-' or '_' (cannot be root/nobody/greeter)."
+	done
+}
 ARCHREPOsel () { YesNoSel "Do you want Arch repositories as well as Artix repositories?" ; if [[ "$CC" -eq 1 ]]; then ARCHREPO=1 ; echo "OK, adding Arch repositories!" ; else ARCHREPO='' ; echo "Proceeding without them..." ; fi ; }
 DESKTOPsel () { MenuSel "DE" "Select Desktop Environment / Window Manager" "KDE" "GNOME" "LXQt" "COSMIC" "Hyprland" "Niri" "None" ; SHELLsel ; }
 SHELLsel () { if [[ "$DE" =~ ^(Hyprland|Niri)$ ]]; then MenuSel "UI" "Select Desktop Shell for $DE" "Traditional (Waybar + Swaync + Fuzzel)" "Quickshell" ; if [[ "$UI" == "Traditional"* ]]; then UI="Traditional" ; if [[ "${DM:-}" == "Quickshell" ]]; then DM="Ly" ; fi; fi ; else UI="None" ; fi ; }
@@ -725,5 +692,4 @@ IRFSsel () { MenuSel "IRFS" "Select Initramfs Mode" "Host" "Universal" ; }
 KERNELsel () { if [[ "${OS,,}" == "void" ]]; then MenuSel "KERNEL" "Select preferred Kernel" "linux" "linux-lts" ; else MenuSel "KERNEL" "Select preferred Kernel" "linux" "linux-lts" "linux-hardened" "linux-zen" ; fi ; }
 LIBRARYsel () { MenuSel "LIBRARY" "Select base library" "GLIBC" "MUSL" ; }
 OSsel () { MenuSel "OS" "Select the distro to setup" "Arch" "Artix" "Void" ; }
-USERNAMEsel () { TextPromptSel "UN" "Enter preferred username" ; }
 VOIDINSTALLsel () { MenuSel "VOIDINSTALL" "Select installation type" "XBPS" "ROOTFS" ; }
