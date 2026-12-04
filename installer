@@ -9,7 +9,7 @@ set -E
 trap 'SHOWerror' ERR
 
 CR () { "$chroot" /mnt "$@" ; }
-CR_USER () { CR sudo -u "$UN" bash -c "$1" ; }
+CR_USER () { CR sudo -Hu "$UN" bash -c "$1" ; }
 unmount_drive () {
 	local disk="$1" dev type mp sw dm_name
 	[[ -b "$disk" ]] || return 0
@@ -444,7 +444,7 @@ KernelSetup () {
 	if [[ ${#nvidiadrivers[@]} -gt 0 ]]; then
 		modules+=(nvidia nvidia_modeset nvidia_uvm nvidia_drm)
 		mkdir -p /mnt/etc/modprobe.d
-		printf 'blacklist nouveau\noptions nouveau modeset=0\noptions nvidia-drm modeset=1 fbdev=1\noptions nvidia NVreg_DynamicPowerManagement=0x02 NVreg_UsePageAttributeTable=1\n' > /mnt/etc/modprobe.d/nvidia.conf
+		printf 'blacklist nouveau\noptions nouveau modeset=0\noptions nvidia-drm modeset=1 fbdev=1\noptions nvidia NVreg_DynamicPowerManagement=0x02 NVreg_PreserveVideoMemoryAllocations=1 NVreg_TemporaryFilePath=/var/tmp NVreg_UsePageAttributeTable=1\n' > /mnt/etc/modprobe.d/nvidia.conf
 	fi
 	local kver ; kver="$(basename "$(find /mnt/usr/lib/modules/ -maxdepth 1 -mindepth 1 -type d ! -name 'extramodules*' -print -quit)")"
 	case "$IRF" in
@@ -486,12 +486,15 @@ KernelSetup () {
 					fi
 					CR /bin/bash -c "booster build --force $b_flag --kernel-version=$kver /boot/initramfs-${KERNEL}.img"
 					;;
-		*)          local HOOKS=(base udev autodetect keyboard keymap modconf block)
-					if [[ "$IRFS" == "Universal" ]]; then HOOKS=( "${HOOKS[@]/autodetect/}" ) ; fi
+		*)          local HOOKS=(base udev)
+					if [[ "$IRFS" != "Universal" ]]; then HOOKS+=(autodetect) ; fi
+					HOOKS+=(keyboard keymap modconf)
+					if [[ ${#nvidiadrivers[@]} -eq 0 ]]; then HOOKS+=(kms) ; fi
+					HOOKS+=(block)
 					if [[ "${CRYPT:-0}" -eq 1 ]]; then HOOKS+=(encrypt) ; fi
 					if [[ "${LVM:-0}" -eq 1 ]]; then HOOKS+=(lvm2) ; fi
 					if [[ "${HIB:-0}" -eq 1 && -n "$RESUME_DEV" ]]; then HOOKS+=(resume) ; fi
-					HOOKS+=(filesystems fsck) ; if [[ ${#nvidiadrivers[@]} -gt 0 ]]; then HOOKS+=(kms) ; fi
+					HOOKS+=(filesystems fsck)
 					sed -i -e "/^MODULES=/ s/()/(${modules[*]})/" -e "/^BINARIES=/ s/()/($binaries)/" -e "s/^HOOKS=.*/HOOKS=(${HOOKS[*]})/" /mnt/etc/mkinitcpio.conf
 					CR mkinitcpio -p "$KERNEL"
 					;;
@@ -501,7 +504,7 @@ ServiceSetup () {
 	local dm_l="${DM,,}" os_l="${OS,,}"
 	Services=( iwd NetworkManager avahi-daemon )
 	case "$os_l" in
-		artix) Services+=( chrony dbus elogind cupsd bluetoothd )
+		artix) Services+=( chronyd dbus elogind cupsd bluetoothd )
 			   if [[ -s /mnt/etc/conf.d/dmcrypt ]]; then Services+=( dmcrypt ) ; fi
 			   if [[ "$init_sys" == "openrc" ]]; then
 				   Services+=( openrc-settingsd )
@@ -522,7 +525,7 @@ ServiceSetup () {
 			printf '#!/sbin/openrc-run\nname="Cardwire GPU Manager"\ncommand="/usr/bin/cardwire"\ncommand_background="yes"\npidfile="/run/${RC_SVCNAME}.pid"\ndepend() {\n\tneed localmount devfs\n\tafter bootmisc\n}\n' > /mnt/etc/init.d/cardwire
 			chmod +x /mnt/etc/init.d/cardwire
 			Services+=( cardwire )
-		elif [[ "$os_l" =~ ^(artix|void)$ ]]; then
+		elif [[ "$os_l:$init_sys" =~ ^(void:.*|artix:runit)$ ]]; then
 			local sv_dir="/mnt/etc/sv/cardwire" ; if [[ "$os_l" == "artix" ]]; then sv_dir="/mnt/etc/runit/sv/cardwire" ; fi
 			mkdir -p "$sv_dir" ; printf '#!/bin/sh\nexec /usr/bin/cardwire\n' > "$sv_dir/run" ; chmod +x "$sv_dir/run"
 			Services+=( cardwire )
@@ -530,15 +533,29 @@ ServiceSetup () {
 		fi
 	fi
 	for s in "${Services[@]}"; do
+		local sv="" cand=""
 		case "$os_l:$init_sys" in
-			void:*)      CR ln -sf /etc/sv/"$s" /etc/runit/runsvdir/default/ ;;
-			arch:*)      CR systemctl enable "$s" ;;
-			artix:runit) CR ln -sf /etc/runit/sv/"$s" /etc/runit/runsvdir/default/ ;;
-			artix:s6)    CR touch /etc/s6/adminsv/default/contents.d/"$s" ;;
-			artix:dinit) CR ln -sf ../"$s" /etc/dinit.d/boot.d/ ;;
-			artix:*)     if [[ "$s" =~ ^(dmcrypt|lvm)$ ]]; then CR rc-update add "$s" boot ; else CR rc-update add "$s" default ; fi ;;
+			void:*)
+				if [[ -d "/mnt/etc/sv/$s" ]]; then CR ln -sf "/etc/sv/$s" /etc/runit/runsvdir/default/ ; else echo "[!] Void service not found, skipping: $s" ; fi ;;
+			arch:*)
+				CR systemctl enable "$s" ;;
+			artix:runit)
+				for cand in "$s" "${s}d" "${s%d}"; do if [[ -d "/mnt/etc/runit/sv/$cand" ]]; then sv="$cand" ; break ; fi ; done
+				if [[ -n "$sv" ]]; then CR ln -sf "/etc/runit/sv/$sv" /etc/runit/runsvdir/default/ ; else echo "[!] Runit service not found, skipping: $s" ; fi ;;
+			artix:s6)
+				for cand in "${s}-srv" "$s" "${s}d-srv" "${s%d}-srv"; do if [[ -d "/mnt/etc/s6/sv/$cand" ]]; then sv="$cand" ; break ; fi ; done
+				if [[ -n "$sv" ]]; then mkdir -p /mnt/etc/s6/adminsv/default/contents.d ; CR touch "/etc/s6/adminsv/default/contents.d/$sv" ; else echo "[!] s6 service not found, skipping: $s" ; fi ;;
+			artix:dinit)
+				for cand in "$s" "${s}d" "${s%d}"; do if [[ -f "/mnt/etc/dinit.d/$cand" || -f "/mnt/usr/lib/dinit.d/$cand" ]]; then sv="$cand" ; break ; fi ; done
+				if [[ -n "$sv" ]]; then CR ln -sf "../$sv" /etc/dinit.d/boot.d/ ; else echo "[!] dinit service not found, skipping: $s" ; fi ;;
+			artix:*)
+				for cand in "$s" "${s}d" "${s%d}"; do if [[ -f "/mnt/etc/init.d/$cand" ]]; then sv="$cand" ; break ; fi ; done
+				if [[ -n "$sv" ]]; then
+					if [[ "$sv" =~ ^(dmcrypt|lvm)$ ]]; then CR rc-update add "$sv" boot ; else CR rc-update add "$sv" default ; fi
+				else echo "[!] OpenRC service not found, skipping: $s" ; fi ;;
 		esac
 	done
+	if [[ "$os_l:$init_sys" == "artix:s6" ]]; then CR s6-db-reload 2>/dev/null || true ; fi
 	mkdir -p /mnt/etc/NetworkManager/conf.d /mnt/etc/pipewire/pipewire.conf.d /mnt/etc/wireplumber/wireplumber.conf.d /mnt/etc/udev/rules.d /mnt/etc/sudoers.d
 	printf '[device]\nwifi.backend=iwd\n' > /mnt/etc/NetworkManager/conf.d/wifi_backend.conf
 	printf 'monitor.bluez.properties = { bluez5.enable-sbc-xq = true, bluez5.enable-msbc = true, bluez5.enable-hw-volume = true, bluez5.codecs = [ sbc_xq aac aptx aptx_hd ldac ] }\n' > /mnt/etc/wireplumber/wireplumber.conf.d/10-bluetooth-policy.conf
@@ -574,9 +591,11 @@ ServiceSetup () {
 			printf 'options zram num_devices=1\n' > /mnt/etc/modprobe.d/zram.conf
 			printf 'ACTION=="add", KERNEL=="zram0", ATTR{initstate}=="0", ATTR{comp_algorithm}="zstd", ATTR{disksize}="%sG", RUN+="/bin/sh -c '\''PATH=/usr/sbin:/usr/bin:/sbin:/bin; mkswap -U clear /dev/zram0 && swapon -p 100 /dev/zram0'\''"\n' "$ZRAM_DIM" > /mnt/etc/udev/rules.d/99-zram.rules
 		fi
+		mkdir -p /mnt/etc/sysctl.d
 		if [[ "$SWAP" == "zram" ]]; then
-			mkdir -p /mnt/etc/sysctl.d
 			printf 'vm.swappiness = 180\nvm.page-cluster = 0\n' > /mnt/etc/sysctl.d/99-zram.conf
+		else
+			printf 'vm.swappiness = 100\nvm.page-cluster = 0\n' > /mnt/etc/sysctl.d/99-zram.conf
 		fi
 	fi
 
@@ -587,7 +606,7 @@ ServiceSetup () {
 
 		install -Dm755 "${SCRIPT_DIR}/Conf_files/Quickshell/qs-session" /mnt/usr/bin/qs-session
 		sed -i -e "s|__USER__|${UN}|g" -e "s|__WM_CMD__|${dbus_wrap}${wm_exec}|g" /mnt/usr/bin/qs-session
-		printf 'ALL ALL=(root) NOPASSWD: /usr/bin/qs-session --switch *, /usr/bin/poweroff, /usr/bin/reboot, /usr/bin/zzz, /usr/bin/ZZZ, /sbin/poweroff, /sbin/reboot, /sbin/zzz, /sbin/ZZZ\n' > /mnt/etc/sudoers.d/90-qs-switch ; chmod 440 /mnt/etc/sudoers.d/90-qs-switch
+		printf '%%users ALL=(root) NOPASSWD: /usr/bin/qs-session --switch *, /usr/bin/poweroff, /usr/bin/reboot, /usr/bin/zzz, /usr/bin/ZZZ, /sbin/poweroff, /sbin/reboot, /sbin/zzz, /sbin/ZZZ\n' > /mnt/etc/sudoers.d/90-qs-switch ; chmod 440 /mnt/etc/sudoers.d/90-qs-switch
 
 		if [[ "$dm_l" == "quickshell" ]]; then
 			if ! grep -q "qs-session --locked" /mnt/etc/profile 2>/dev/null; then
@@ -666,7 +685,7 @@ BootloaderSetup () {
 
 	local c_flags="rw $luks_flags ${res_flag:+$res_flag }rootfstype=$FS $rootflags $nvdrm $nvosi $vm_flags"
 	c_flags="$(echo "$c_flags" | xargs)"
-	local grub_extra="$(echo "${grub_luks}${res_flag:+$res_flag }${vm_flags:+$vm_flags }$nvosi" | xargs)"
+	local grub_extra="$(echo "${grub_luks}${res_flag:+$res_flag }${nvdrm:+$nvdrm }${vm_flags:+$vm_flags }$nvosi" | xargs)"
 	local e_dev="$DRIVE" e_num="${BOOT_PART##*[a-z]}"
 	case "${BL,,}" in
 		refind)         CR refind-install
@@ -686,8 +705,7 @@ BootloaderSetup () {
 						fi
 						local g_thm="Grub-Sekiro" ; mkdir -p /mnt/boot/grub/themes ; cp -r "${SCRIPT_DIR}/Bootloader/$g_thm" /mnt/boot/grub/themes/
 						local g_res="1920x1080,1024x768,auto" ; if [[ "$VBTsel" -eq 1 ]]; then g_res="1024x768,auto" ; fi
-						sed -i -e "/GRUB_DISABLE_OS_PROBER=/ s/#//g" -e "s/^GRUB_TIMEOUT=.*/GRUB_TIMEOUT=3/" -e "s/^#GRUB_GFXMODE=.*/GRUB_GFXMODE=$g_res/" -e '/GRUB_THEME=/c GRUB_THEME="/boot/grub/themes/'"$g_thm"'/theme.txt"' -e "s|^GRUB_CMDLINE_LINUX=.*|GRUB_CMDLINE_LINUX=\"${grub_extra}\"|" /mnt/etc/default/grub
-						if [[ ${#nvidiadrivers[@]} -gt 0 ]]; then sed -i "s/^GRUB_CMDLINE_LINUX_DEFAULT=\"\(.*\)\"/GRUB_CMDLINE_LINUX_DEFAULT=\"\1 quiet splash $nvdrm\"/" /mnt/etc/default/grub ; fi
+						sed -i -e "/GRUB_DISABLE_OS_PROBER=/ s/#//g" -e "s/^GRUB_TIMEOUT=.*/GRUB_TIMEOUT=3/" -e "s/^#*GRUB_GFXMODE=.*/GRUB_GFXMODE=$g_res/" -e '/GRUB_THEME=/c GRUB_THEME="/boot/grub/themes/'"$g_thm"'/theme.txt"' -e "s|^GRUB_CMDLINE_LINUX=.*|GRUB_CMDLINE_LINUX=\"${grub_extra}\"|" /mnt/etc/default/grub
 						CR grub-mkconfig -o /boot/grub/grub.cfg
 						;;
 		efistub)        CR efibootmgr -d "$e_dev" -p "${e_num:-1}" -c -L "${OS} Linux ($FS)" -l "\\$kname" -u "$initrd_flags $c_flags" --verbose
@@ -764,8 +782,9 @@ PKGcheck () {
 		else desktop=(niri xdg-desktop-portal-gnome xwayland-satellite) ; fi
 		desktop+=(hypridle polkit-kde-agent xdg-desktop-portal-gtk qt6-wayland)
 		if [[ "$UI" == "Quickshell" ]]; then
-			desktop+=(quickshell qt6-svg qt6-5compat qt6-imageformats qt6-multimedia)
+			desktop+=(qt6-svg qt6-5compat qt6-imageformats qt6-multimedia)
 			if [[ "$os_l" != "void" ]]; then desktop+=(qt6-multimedia-ffmpeg) ; fi
+			if [[ "$DE" == "Hyprland" ]]; then desktop+=(socat) ; fi
 		else
 			desktop+=(fuzzel waybar swaync hyprlock)
 			if [[ "$DE" == "Hyprland" ]]; then desktop+=(hyprpaper) ; fi
@@ -781,7 +800,6 @@ PKGcheck () {
 	filemanager=(yazi pcmanfm-qt tumbler file-roller android-tools qt6ct papirus-icon-theme librsvg adwaita-icon-theme) ; if [[ "$os_l" != "void" ]]; then filemanager+=(gvfs-mtp) ; fi
 	if [[ "$os_l" == "void" ]]; then fonts=(nerd-fonts) ; else fonts=(ttf-jetbrains-mono-nerd) ; fi
 	fs=(dialog mtools parted gptfdisk dosfstools ntfs-3g exfatprogs)
-	if [[ "$os_l" != "void" ]]; then fs+=(ntfsprogs) ; fi
 	if [[ "$FS" == "ext4" ]]; then fs+=(e2fsprogs) ; fi
 	if [[ "$FS" == "btrfs" || "${ADD_FS:-}" == "btrfs" ]]; then fs+=(btrfs-progs) ; fi
 	if [[ "${CRYPT:-0}" -eq 1 || "$has_add_luks" -eq 1 ]]; then fs+=(cryptsetup) ; fi
@@ -800,9 +818,8 @@ PKGcheck () {
 	if [[ "$IRF" =~ ^(booster|dracut|mkinitcpio)$ ]]; then kernel+=("$IRF") ; fi
 	if [[ "$os_l" == "artix" ]]; then logind=(elogind elogind-"${init_sys}" "${init_sys}"-settingsd) ; elif [[ "$os_l" == "void" ]]; then logind=(seatd elogind) ; else logind=() ; fi
 	net=(iwd chrony wireless-regdb) ; if [[ "$os_l" == "void" ]]; then net+=(NetworkManager) ; else net+=(networkmanager) ; fi ; if [[ "$os_l" == "artix" ]]; then net+=("iwd-${init_sys}" "chrony-${init_sys}" "networkmanager-${init_sys}") ; fi
-	print=(cups cups-pdf) ; if [[ "$os_l" == "void" ]]; then print+=(avahi-daemon cups-filters) ; else print+=(avahi system-config-printer) ; fi ; if [[ "$os_l" == "artix" ]]; then print+=("avahi-${init_sys}" "cups-${init_sys}") ; fi
-	utility=(imv featherpad ffmpeg libqalculate fd btop fwupd fastfetch grim slurp wf-recorder wlsunset libnotify wl-clipboard xclip swappy brightnessctl playerctl pavucontrol xorg-xwayland)
-	if [[ "$UI" == "Quickshell" && ( "$os_l" == "arch" || ( "$os_l" == "artix" && "${ARCHREPO:-0}" == "1" ) ) ]]; then utility+=(python-onnxruntime-cpu python-pillow python-numpy) ; fi
+	print=(cups cups-pdf) ; if [[ "$os_l" == "void" ]]; then print+=(avahi cups-filters) ; else print+=(avahi system-config-printer) ; fi ; if [[ "$os_l" == "artix" ]]; then print+=("avahi-${init_sys}" "cups-${init_sys}") ; fi
+	utility=(imv featherpad ffmpeg jq libqalculate fd btop fwupd fastfetch grim slurp wf-recorder wlsunset libnotify wl-clipboard xclip swappy brightnessctl playerctl pavucontrol xorg-xwayland)
 	if [[ "$DE" == "Niri" && "$UI" != "Quickshell" ]]; then utility+=(awww) ; fi
 	if [[ "$os_l" != "void" ]]; then utility+=(lact cowfortune pacman-contrib) ; fi
 	if [[ "$os_l" == "artix" && ( "${CRYPT:-0}" -eq 1 || "$has_add_luks" -eq 1 ) ]]; then utility+=("cryptsetup-${init_sys}") ; fi
@@ -829,6 +846,15 @@ PKGcheck () {
 	echo "Checking remote package availability..."
 	declare -A repo_map=()
 	if [[ "$os_l" == "void" ]]; then while read -r pkg; do [[ -n "$pkg" ]] && repo_map["$pkg"]=1 ; done < <($PKGmanager$PKGchk -R -s "" | awk '{print $2}' | sed 's/-[0-9].*//') ; else while read -r pkg; do [[ -n "$pkg" ]] && repo_map["$pkg"]=1 ; done < <($PKGmanager$PKGinst"lq") ; fi
+	if [[ "$DE" =~ ^(Hyprland|Niri)$ && "$UI" == "Quickshell" ]]; then
+		if [[ -n "${repo_map[quickshell]:-}" ]]; then desktop+=(quickshell)
+		elif [[ "$os_l" != "void" ]]; then AUR_PKGS+=(quickshell-git)
+		else desktop+=(quickshell) ; fi
+		if [[ "$os_l" == "arch" || ( "$os_l" == "artix" && "${ARCHREPO:-0}" == "1" ) ]]; then
+			if [[ -n "${repo_map[python-onnxruntime-cpu]:-}" ]]; then utility+=(python-onnxruntime-cpu python-pillow python-numpy)
+			elif [[ -n "${repo_map[python-onnxruntime]:-}" ]]; then utility+=(python-onnxruntime python-pillow python-numpy) ; fi
+		fi
+	fi
 	if [[ "${GPUMANAGERsel,,}" =~ ^(envycontrol|cardwire)$ ]]; then
 		local gm_pkg="${GPUMANAGERsel,,}"
 		if [[ -n "${repo_map[$gm_pkg]:-}" || "$os_l" == "void" ]]; then utility+=("$gm_pkg")
@@ -912,7 +938,6 @@ UserSetup () {
 			if CR command -v wallust &>/dev/null; then w_ok=1 ; fi
 		fi
 		if [[ "$w_ok" -eq 0 ]]; then echo "[!] Error: Wallust installation failed across all sources." >&2 ; false ; fi
-		if [[ "$UI" == "Quickshell" && "$os_l" != "void" ]] && ! CR which quickshell &>/dev/null; then CR_USER "trizen -S --noconfirm quickshell-git" || echo "Quickshell installation failed." ; fi
 
 		echo "Refining user..." ; mkdir -p "$ucfg"/{hypr,wallpapers/{day,night,day_animated,night_animated}} "$uhome/.cache"
 		for conf in "${SCRIPT_DIR}/Conf_files/"*; do
@@ -924,7 +949,7 @@ UserSetup () {
 			fi
 		done
 		if [[ -f "${SCRIPT_DIR}/Conf_files/Wallpapers/theming" ]]; then install -Dm755 "${SCRIPT_DIR}/Conf_files/Wallpapers/theming" /mnt/usr/bin/theming ; fi
-		rm -f "$ucfg/wallpapers/"{theming,theme-switcher.sh} "$ucfg/quickshell/qs-session" "$ucfg/wallust/wallust"
+		rm -f "$ucfg/wallpapers/"{theming,theme-switcher.sh} "$ucfg/quickshell/qs-session" "$ucfg/wallust/wallust" "$ucfg/wallust/templates/colors-niri.conf"
 		printf '$background = rgb(1e1e2e)\n$foreground = rgb(cdd6f4)\n$color0 = rgb(282a36)\n$color4 = rgb(89b4fa)\n$color5 = rgb(cba6f7)\n$color6 = rgb(94e2d5)\n' > "$ucfg/hypr/colors.conf"
 		if [[ -f "${SCRIPT_DIR}/Conf_files/Hyprlock/hypridle.conf" ]]; then
 			cp "${SCRIPT_DIR}/Conf_files/Hyprlock/hypridle.conf" "$ucfg/hypr/"
@@ -953,12 +978,11 @@ UserSetup () {
 			if [[ "$UI" == "Quickshell" ]]; then w_seds+=( -e '/\[templates\.fuzzel\]/,/^$/d' -e '/\[templates\.waybar\]/,/^$/d' ) ; fi
 			sed -i "${w_seds[@]}" "$ucfg/wallust/wallust.toml"
 			if [[ "$UI" == "Quickshell" ]]; then printf '\n[templates.quickshell]\ntemplate = "colors-quickshell.json"\ntarget = "~/.config/quickshell/colors.json"\n' >> "$ucfg/wallust/wallust.toml" ; fi
-			if [[ "$DE" == "Niri" && -f "$ucfg/wallust/templates/colors-niri.conf" ]]; then printf '\n[templates.niri]\ntemplate = "colors-niri.conf"\ntarget = "~/.config/niri/config.kdl"\n' >> "$ucfg/wallust/wallust.toml" ; fi
 		fi
 		if [[ -f "$ucfg/wallust/templates/colors-quickshell.json" ]]; then sed -i "s|\"uiBlur\": *[a-z]*|\"uiBlur\": $init_fx|" "$ucfg/wallust/templates/colors-quickshell.json" ; fi
 
-		local cfg="$ucfg/wallust/templates/colors-niri.conf"
-		if [[ "$DE" == "Niri" && ! -f "$cfg" ]]; then
+		local cfg=""
+		if [[ "$DE" == "Niri" ]]; then
 			mkdir -p "$ucfg/niri" ; cp -rT "${SCRIPT_DIR}/Conf_files/Niri" "$ucfg/niri" ; cfg="$ucfg/niri/config.kdl"
 		elif [[ "$DE" == "Hyprland" ]]; then
 			cp -rT "${SCRIPT_DIR}/Conf_files/Hyprland" "$ucfg/hypr" ; cfg="$ucfg/hypr/hyprland.conf"
@@ -974,6 +998,7 @@ UserSetup () {
 			mkdir -p /mnt/usr/share/quickshell /mnt/var/cache/quickshell/{frames,silhouettes} "$ucfg"/{quickshell,wallust/templates}
 			chmod 755 /mnt/var/cache/quickshell
 			chmod 1777 /mnt/var/cache/quickshell/frames /mnt/var/cache/quickshell/silhouettes
+			[[ -f "$ucfg/quickshell/events.json" ]] || printf '{}' > "$ucfg/quickshell/events.json"
 			if CR python3 -c "import onnxruntime, numpy, PIL" &>/dev/null; then
 				echo "Downloading MobileSAM silhouette models (~44 MB)..."
 				local sam_base="https://huggingface.co/Acly/MobileSAM/resolve/main"
@@ -989,7 +1014,7 @@ UserSetup () {
 				done
 			fi
 			local qs_env="${va_drv:+LIBVA_DRIVER_NAME=$va_drv }QT_FFMPEG_DECODING_HW_DEVICE_TYPES=vaapi QSG_RHI_BACKEND=opengl QT_LOGGING_RULES=qt.qpa.wayland.textinput=false"
-			if [[ "$VBTsel" -eq 1 ]]; then qs_env="QSG_RHI_BACKEND=opengl QSG_RENDER_LOOP=basic QT_LOGGING_RULES=qt.qpa.wayland.textinput=false" ; fi
+			if [[ "$VBTsel" -eq 1 ]]; then qs_env="QT_FFMPEG_DECODING_HW_DEVICE_TYPES=none QSG_RHI_BACKEND=opengl QSG_RENDER_LOOP=basic QT_LOGGING_RULES=qt.qpa.wayland.textinput=false" ; fi
 			local qs_loop="while :; do env $qs_env quickshell; [[ -f /tmp/qs_lock_active_\$UID ]] || break; sleep 1; done"
 			if [[ -f "$ucfg/hypr/hypridle.conf" ]]; then
 				sed -i -e "s|lock_cmd = .*|lock_cmd = quickshell ipc call lock lock|" -e "s|loginctl lock-session|quickshell ipc call lock lock|g" "$ucfg/hypr/hypridle.conf"
@@ -1057,7 +1082,6 @@ UserSetup () {
 			printf -v ins_block '%s\n' "${cfg_starts[@]}"
 			INS="$ins_block" awk -v kw="$hook_kw" '!done && index($0, kw) { printf "%s", ENVIRON["INS"]; done=1 } { print }' "$cfg" > "${cfg}.tmp" && mv -f "${cfg}.tmp" "$cfg"
 		fi
-		if [[ "$DE" == "Niri" && "$cfg" != */config.kdl ]]; then mkdir -p "$ucfg/niri" ; sed -e 's/{{color4}}/#8be9fd/g' -e 's/{{[^}]*}}/#282a36/g' "$cfg" > "$ucfg/niri/config.kdl" ; fi
 
 		CR chown -hR "$UN":users /home/"$UN"
 		local init_wall="" ; init_wall=$(find "$ucfg/wallpapers/$init_sub" -type f -print -quit 2>/dev/null || true)
