@@ -389,7 +389,7 @@ ShellRoot {
 	property string weatherFullLoc: "Local Weather"
 	property var weatherCurrent: ({ "icon": "󰖕", "cond": "Fetching...", "temp": "--°C", "feels": "--°C", "wind": "-- km/h", "hum": "--%", "precip": "0.0 mm • UV 0", "press": "1013 hPa" })
 	property var weatherDays: ({})
-	property bool weatherLocPrompt: false; property string weatherLocCmd: ""; property bool eventInputActive: false
+	property bool weatherLocPrompt: false; property string weatherSavedLoc: ""; property int weatherReqSeq: 0; property bool eventInputActive: false
 	property bool hasTextPrompt: wifiPromptSsid !== "" || weatherLocPrompt || eventInputActive
 	property string todayIso: Qt.formatDate(sysClock.date, "yyyy-MM-dd")
 	property int calMonth: (new Date()).getMonth(); property int calYear: (new Date()).getFullYear(); property var calendarDays: []
@@ -570,11 +570,125 @@ ShellRoot {
 	}
 	function cycleUser(step) { if (usersList.length <= 1) return; let n = usersList.length; selectedUserIdx = (selectedUserIdx + (step % n) + n) % n; authError = false; lockPromptActive = true }
 	function checkFirstRunNiri() { if (!firstRunDone && !isHyprland && !screenLocked) { firstRunDone = true; saveJsonBool("firstRunDone", true, "sleep 0.6 && niri msg action show-hotkey-overlay >/dev/null 2>&1 & ") } }
+	function httpGetJson(url, cb) {
+		try {
+			let xhr = new XMLHttpRequest()
+			xhr.open("GET", url)
+			xhr.onreadystatechange = function() {
+				if (xhr.readyState !== XMLHttpRequest.DONE) return
+				if (xhr.status >= 200 && xhr.status < 300) {
+					try { cb(JSON.parse(xhr.responseText)) } catch (e) { cb(null) }
+				} else cb(null)
+			}
+			xhr.send()
+		} catch (e) { cb(null) }
+	}
+	function wInfo(code) {
+		let wc = parseInt(code) || 0
+		if (wc === 0) return ["Clear", "󰖙"]
+		if (wc === 1) return ["Mainly clear", "󰖕"]
+		if (wc === 2) return ["Partly cloudy", "󰖕"]
+		if (wc === 3) return ["Overcast", "󰖐"]
+		if (wc === 45 || wc === 48) return ["Fog", "󰖑"]
+		if (wc === 51 || wc === 53 || wc === 55) return ["Drizzle", "󰖗"]
+		if ([61, 63, 65, 80, 81, 82].indexOf(wc) >= 0) return ["Rain", "󰖗"]
+		if ([71, 73, 75, 77, 85, 86].indexOf(wc) >= 0) return ["Snow", "󰖘"]
+		if (wc === 95 || wc === 96 || wc === 99) return ["Thunderstorm", "󰖓"]
+		return ["Cloudy", "󰖕"]
+	}
+	function fmtTemp(v) {
+		if (v === null || v === undefined || isNaN(Number(v))) return "--"
+		let n = Math.round(Number(v)); return (n > 0 ? "+" : "") + n + "°C"
+	}
+	function saveWeatherLoc(val) {
+		let f = homeDir + "/.config/quickshell/weather.loc"
+		weatherSavedLoc = val
+		if (val === "") runCmd("mkdir -p " + shQuote(homeDir + "/.config/quickshell") + " && : > " + shQuote(f))
+		else runCmd("mkdir -p " + shQuote(homeDir + "/.config/quickshell") + " && printf '%s' " + shQuote(val) + " > " + shQuote(f + ".tmp") + " && mv -f " + shQuote(f + ".tmp") + " " + shQuote(f))
+	}
+	function fetchWeather(cmd) {
+		let seq = ++weatherReqSeq, c = String(cmd || "")
+		weatherTimeout.restart()
+		function finish() { if (seq === weatherReqSeq) { weatherLoading = false; weatherTimeout.stop() } }
+		function loadForecast(lat, lon, locParts) {
+			if (seq !== weatherReqSeq) return
+			let dedup = []
+			for (let i = 0; i < locParts.length; i++) if (locParts[i] && dedup.indexOf(String(locParts[i])) < 0) dedup.push(String(locParts[i]))
+			let fullLoc = dedup.length > 0 ? dedup.join(", ") : "Local Area"
+			let url = "https://api.open-meteo.com/v1/forecast?latitude=" + lat + "&longitude=" + lon + "&current=temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,weather_code,surface_pressure,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,uv_index_max,sunrise,sunset&timezone=auto&forecast_days=14"
+			httpGetJson(url, function(w) {
+				if (seq !== weatherReqSeq) return
+				if (!w || !w.current || !w.daily) { finish(); return }
+				let cur = w.current, dl = w.daily, ci = wInfo(cur.weather_code)
+				let tS = fmtTemp(cur.temperature_2m), fS = fmtTemp(cur.apparent_temperature)
+				let wind = Math.round(Number(cur.wind_speed_10m || 0)) + " km/h"
+				let hum = Math.round(Number(cur.relative_humidity_2m || 0)) + "%"
+				let precipV = Number(cur.precipitation || 0).toFixed(1) + " mm"
+				let uvs = dl.uv_index_max || [], uv0 = String(Math.round(Number(uvs[0] || 0)))
+				let press = Math.round(Number(cur.surface_pressure || 1013)) + " hPa"
+				let days = {}, dts = dl.time || [], wcs = dl.weather_code || []
+				let tmaxs = dl.temperature_2m_max || [], tmins = dl.temperature_2m_min || []
+				let fmaxs = dl.apparent_temperature_max || [], fmins = dl.apparent_temperature_min || []
+				let psums = dl.precipitation_sum || [], pprobs = dl.precipitation_probability_max || []
+				let wmaxs = dl.wind_speed_10m_max || [], srs = dl.sunrise || [], sss = dl.sunset || []
+				for (let i = 0; i < dts.length; i++) {
+					let iso = dts[i], di = wInfo(wcs[i]), ppr = pprobs[i], wm = wmaxs[i], duv = uvs[i]
+					let sr = String(srs[i] || "").slice(-5) || "--:--", ss = String(sss[i] || "").slice(-5) || "--:--"
+					days[iso] = {
+						"iso": iso, "icon": di[1], "cond": di[0],
+						"max": fmtTemp(tmaxs[i]), "min": fmtTemp(tmins[i]),
+						"fmax": fmtTemp(fmaxs[i]), "fmin": fmtTemp(fmins[i]),
+						"wind": (wm !== null && wm !== undefined) ? (Math.round(Number(wm)) + " km/h") : "--",
+						"rain": Number(psums[i] || 0).toFixed(1) + " mm" + ((ppr !== null && ppr !== undefined) ? (" • " + Math.round(Number(ppr)) + "%") : ""),
+						"uv": (duv !== null && duv !== undefined) ? ("UV " + Math.round(Number(duv))) : "UV --",
+						"sun": sr + " / " + ss
+					}
+				}
+				root.weatherShort = ci[1] + " " + tS; root.weatherFullLoc = fullLoc
+				root.weatherCurrent = { "icon": ci[1], "cond": ci[0], "temp": tS, "feels": fS, "wind": wind, "hum": hum, "precip": precipV + " • UV " + uv0, "press": press }
+				root.weatherDays = days; finish()
+			})
+		}
+		function fetchByIp(idx) {
+			if (seq !== weatherReqSeq) return
+			let urls = ["https://get.geojs.io/v1/ip/geo.json", "https://ipwho.is/"]
+			if (idx >= urls.length) { finish(); return }
+			httpGetJson(urls[idx], function(g) {
+				if (seq !== weatherReqSeq) return
+				if (g && g.latitude !== null && g.latitude !== undefined && g.longitude !== null && g.longitude !== undefined) {
+					loadForecast(g.latitude, g.longitude, [g.city, g.region, g.country])
+				} else fetchByIp(idx + 1)
+			})
+		}
+		function geocode(name, onFound, onMiss) {
+			let qs = name.indexOf(",") >= 0 ? [name, name.split(",")[0].trim()] : [name]
+			function step(i) {
+				if (seq !== weatherReqSeq) return
+				if (i >= qs.length || !qs[i]) { onMiss(); return }
+				httpGetJson("https://geocoding-api.open-meteo.com/v1/search?name=" + encodeURIComponent(qs[i]) + "&count=1&format=json", function(res) {
+					if (seq !== weatherReqSeq) return
+					let r = (res && res.results && res.results.length > 0) ? res.results[0] : null
+					if (r && r.latitude !== undefined && r.longitude !== undefined) onFound(r.latitude, r.longitude, [r.name, r.admin1, r.country])
+					else step(i + 1)
+				})
+			}
+			step(0)
+		}
+		let saved = weatherSavedLoc.trim()
+		if (c === "AUTO") { saveWeatherLoc(""); fetchByIp(0) }
+		else if (c.startsWith("SET:")) {
+			let custom = c.substring(4).trim()
+			geocode(custom, function(lat, lon, parts) { saveWeatherLoc(custom); loadForecast(lat, lon, parts) }, function() {
+				if (saved !== "" && saved !== custom) geocode(saved, loadForecast, function() { fetchByIp(0) })
+				else fetchByIp(0)
+			})
+		} else if (saved !== "") {
+			geocode(saved, loadForecast, function() { fetchByIp(0) })
+		} else fetchByIp(0)
+	}
 	function applyWeatherLoc(val) {
 		let v = String(val || "").trim(); weatherLocPrompt = false; weatherLoading = true
-		weatherLocCmd = (v === "" || v.toLowerCase() === "auto") ? "AUTO" : ("SET:" + v)
-		if (weatherProc.running) weatherProc.running = false
-		weatherProc.running = true
+		fetchWeather((v === "" || v.toLowerCase() === "auto") ? "AUTO" : ("SET:" + v))
 	}
 	function setBrightness(pct, showOsd) { let p = Math.max(5, Math.min(100, Math.round(pct))); if (p === brightnessPct) return; brightnessPct = p; if (showOsd) triggerOsd("brightness"); brightApplyTimer.restart() }
 	function setAudioVol(isMic, pct) {
@@ -626,7 +740,11 @@ ShellRoot {
 		onFileChanged: reload()
 		onLoaded: { try { let o = JSON.parse(text()); if (o && typeof o === "object") root.calEvents = o } catch (e) {} }
 	}
-
+	FileView {
+		id: weatherLocFile; path: root.homeDir + "/.config/quickshell/weather.loc"; watchChanges: true
+		onFileChanged: reload()
+		onLoaded: root.weatherSavedLoc = text().trim()
+	}
 	FileView {
 		id: colorFile; path: root.homeDir + "/.config/quickshell/colors.json"; blockLoading: true; watchChanges: true
 		onFileChanged: reload()
@@ -689,8 +807,9 @@ ShellRoot {
 	}
 	Timer { interval: 1500; running: root.centerMode === "system" && root.sysSubmenu === "cpu" && !root.screenLocked && !root.isMonitorDpmsOff; repeat: true; onTriggered: statPoll.running = true }
 	Timer { interval: 120000; running: root.hasBattery; repeat: true; onTriggered: root.batHistory = root.pushHist(root.batHistory, root.batPct, 720) }
-	Timer { interval: 1500; running: true; repeat: false; onTriggered: { weatherProc.running = true; sysPoll.running = true } }
-	Timer { interval: 1800000; running: !root.isMonitorDpmsOff; repeat: true; onTriggered: weatherProc.running = true }
+	Timer { id: weatherTimeout; interval: 10000; repeat: false; onTriggered: root.weatherLoading = false }
+	Timer { interval: 1500; running: true; repeat: false; onTriggered: { root.fetchWeather(""); sysPoll.running = true } }
+	Timer { interval: 1800000; running: !root.isMonitorDpmsOff; repeat: true; onTriggered: root.fetchWeather("") }
 	Timer {
 		id: mainTimer
 		property bool highFreq: root.isRecording || root.centerMode === "system" || (root.mediaCardOpen && root.mediaPlaying)
@@ -703,7 +822,7 @@ ShellRoot {
 			if (!root.isMonitorDpmsOff) {
 				if (root.centerMode === "system" && (root.sysSubmenu === "" || root.sysSubmenu === "net" || root.sysSubmenu === "bt" || root.sysSubmenu === "cpu") && tick % 3 === 0) sysPoll.running = true
 				if (root.centerMode === "system" && root.subPollTabs.indexOf(root.sysSubmenu) >= 0 && tick % (root.sysSubmenu === "bt" ? 8 : 4) === 0) subPoll.running = true
-				if (root.weatherShort.includes("--") && tick > 0 && tick % (highFreq ? 300 : (medFreq ? 60 : 5)) === 0) weatherProc.running = true
+				if (root.weatherShort.includes("--") && tick > 0 && tick % (highFreq ? 300 : (medFreq ? 60 : 5)) === 0) root.fetchWeather("")
 			}
 			if ((root.animWallpapers || root.isMonitorDpmsOff) && (!highFreq || tick % 15 === 0)) fastPoll.running = true
 			tick = (tick + 1) % 3600
@@ -809,22 +928,27 @@ ShellRoot {
 
 	Process {
 		id: overviewPoll
-		command: ["python3", "-c", "
-import json, os, subprocess
-try:
-    if os.environ.get('HYPRLAND_INSTANCE_SIGNATURE'):
-        raw = json.loads(subprocess.check_output(['hyprctl', 'clients', '-j'], stderr=subprocess.DEVNULL))
-        out = [{'ws': str((c.get('workspace') or {}).get('id', '')), 'app': str(c.get('class') or ''), 'title': str(c.get('title') or ''), 'id': str(c.get('address') or '')} for c in raw if ((c.get('workspace') or {}).get('id') or 0) > 0 and c.get('address')]
-    elif os.environ.get('NIRI_SOCKET'):
-        raw = json.loads(subprocess.check_output(['niri', 'msg', '-j', 'windows'], stderr=subprocess.DEVNULL))
-        out = [{'ws': str(w.get('workspace_id') or ''), 'app': str(w.get('app_id') or ''), 'title': str(w.get('title') or ''), 'id': str(w.get('id') or '')} for w in raw if w.get('id') is not None]
-    else:
-        out = []
-    print(json.dumps(out, ensure_ascii=False))
-except Exception:
-    print('[]')
-"]
-		stdout: SplitParser { onRead: data => { try { let a = JSON.parse(data.trim()); if (Array.isArray(a)) root.overviewWindows = a } catch (e) {} } }
+		command: root.hyprSig !== "" ? ["hyprctl", "clients", "-j"] : ["niri", "msg", "-j", "windows"]
+		stdout: StdioCollector {
+			id: overviewOut
+			onStreamFinished: {
+				try {
+					let raw = JSON.parse(overviewOut.text.trim() || "[]"), out = []
+					if (Array.isArray(raw)) {
+						for (let i = 0; i < raw.length; i++) {
+							let item = raw[i]
+							if (root.hyprSig !== "") {
+								let ws = (item.workspace && item.workspace.id) ? item.workspace.id : 0
+								if (ws > 0 && item.address) out.push({ "ws": String(ws), "app": String(item.class || ""), "title": String(item.title || ""), "id": String(item.address) })
+							} else if (item.id !== null && item.id !== undefined) {
+								out.push({ "ws": String(item.workspace_id || ""), "app": String(item.app_id || ""), "title": String(item.title || ""), "id": String(item.id) })
+							}
+						}
+					}
+					root.overviewWindows = out
+				} catch (e) { root.overviewWindows = [] }
+			}
+		}
 	}
 
 	Process {
@@ -956,115 +1080,6 @@ except Exception:
 					root.lastDispRaw = l
 					root.monitorsList = root.parseList(l.substring(5), 4, f => { let m = f[3].split(",").filter(x => x !== ""); return { "name": f[0], "curMode": f[1], "scale": f[2], "modes": m.length ? m : [f[1]] } })
 				}
-			}
-		}
-	}
-
-	Process {
-		id: weatherProc
-		environment: ({ "QS_WLOC_CMD": root.weatherLocCmd })
-		onExited: { if (!running) { root.weatherLocCmd = ""; root.weatherLoading = false } }
-		command: ["python3", "-c", "
-import json, os, urllib.parse, urllib.request
-def fetch(u, t=7):
-    with urllib.request.urlopen(urllib.request.Request(u, headers={'User-Agent': 'Mozilla/5.0'}), timeout=t) as r:
-        return json.loads(r.read().decode('utf-8', 'ignore'))
-def ft(v):
-    if v is None: return '--'
-    n = int(round(float(v))); return ('+' if n > 0 else '') + str(n) + '°C'
-wcat = [((0,),'Clear','󰖙'),((1,),'Mainly clear','󰖕'),((2,),'Partly cloudy','󰖕'),((3,),'Overcast','󰖐'),((45,48),'Fog','󰖑'),((51,53,55),'Drizzle','󰖗'),((61,63,65,80,81,82),'Rain','󰖗'),((71,73,75,77,85,86),'Snow','󰖘'),((95,96,99),'Thunderstorm','󰖓')]
-def winfo(code):
-    wc = int(code or 0)
-    return next(((c, i) for ks, c, i in wcat if wc in ks), ('Cloudy', '󰖕'))
-def geocode(name):
-    for q in ([name, name.split(',')[0].strip()] if ',' in name else [name]):
-        try:
-            res = fetch('https://geocoding-api.open-meteo.com/v1/search?name=' + urllib.parse.quote(q) + '&count=1&format=json').get('results') or []
-            if res: return res[0]['latitude'], res[0]['longitude'], [res[0].get('name'), res[0].get('admin1'), res[0].get('country')]
-        except Exception: pass
-    return None, None, []
-try:
-    lf = os.path.expanduser('~/.config/quickshell/weather.loc')
-    cmd = os.environ.get('QS_WLOC_CMD', '')
-    saved = open(lf, encoding='utf-8').read().strip() if os.path.isfile(lf) else ''
-    if cmd == 'AUTO':
-        try: os.remove(lf)
-        except OSError: pass
-        custom = ''
-    elif cmd.startswith('SET:'):
-        custom = cmd[4:].strip()
-    else:
-        custom = saved
-    lat = lon = None; loc_parts = []
-    if custom:
-        lat, lon, loc_parts = geocode(custom)
-        if lat is not None and cmd.startswith('SET:'):
-            os.makedirs(os.path.dirname(lf), exist_ok=True)
-            with open(lf, 'w', encoding='utf-8') as f: f.write(custom)
-    if lat is None and cmd.startswith('SET:') and saved and saved != custom:
-        lat, lon, loc_parts = geocode(saved)
-    if lat is None:
-        for u in ('https://get.geojs.io/v1/ip/geo.json', 'https://ipwho.is/'):
-            try:
-                g = fetch(u, t=5)
-                if g.get('latitude') is not None and g.get('longitude') is not None:
-                    lat, lon = g['latitude'], g['longitude']
-                    loc_parts = [g.get('city'), g.get('region'), g.get('country')]; break
-            except Exception: pass
-    if lat is None: raise SystemExit(0)
-    dedup = []
-    for x in loc_parts:
-        if x and str(x) not in dedup: dedup.append(str(x))
-    full_loc = ', '.join(dedup) if dedup else 'Local Area'
-    w = fetch('https://api.open-meteo.com/v1/forecast?latitude=' + str(lat) + '&longitude=' + str(lon) + '&current=temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,weather_code,surface_pressure,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,uv_index_max,sunrise,sunset&timezone=auto&forecast_days=14')
-    cur, dl = w['current'], w['daily']
-    cond, icon = winfo(cur.get('weather_code'))
-    t_s, f_s = ft(cur.get('temperature_2m')), ft(cur.get('apparent_temperature'))
-    wind = str(int(round(float(cur.get('wind_speed_10m') or 0)))) + ' km/h'
-    hum = str(int(round(float(cur.get('relative_humidity_2m') or 0)))) + '%'
-    precip_v = '%.1f mm' % float(cur.get('precipitation') or 0)
-    uv0 = str(int(round(float((dl.get('uv_index_max') or [0])[0] or 0))))
-    press = str(int(round(float(cur.get('surface_pressure') or 1013)))) + ' hPa'
-    days = {}
-    dts = dl.get('time', [])
-    for i, iso in enumerate(dts):
-        dc, di = winfo((dl.get('weather_code') or [0]*len(dts))[i])
-        pmm = (dl.get('precipitation_sum') or [0]*len(dts))[i]
-        ppr = (dl.get('precipitation_probability_max') or [None]*len(dts))[i]
-        wm = (dl.get('wind_speed_10m_max') or [0]*len(dts))[i]
-        duv = (dl.get('uv_index_max') or [None]*len(dts))[i]
-        sr = ((dl.get('sunrise') or ['']*len(dts))[i] or '')[-5:] or '--:--'
-        ss = ((dl.get('sunset') or ['']*len(dts))[i] or '')[-5:] or '--:--'
-        days[iso] = {
-            'iso': iso, 'icon': di, 'cond': dc,
-            'max': ft((dl.get('temperature_2m_max') or [None]*len(dts))[i]),
-            'min': ft((dl.get('temperature_2m_min') or [None]*len(dts))[i]),
-            'fmax': ft((dl.get('apparent_temperature_max') or [None]*len(dts))[i]),
-            'fmin': ft((dl.get('apparent_temperature_min') or [None]*len(dts))[i]),
-            'wind': (str(int(round(float(wm)))) + ' km/h') if wm is not None else '--',
-            'rain': ('%.1f mm' % float(pmm or 0)) + ((' • ' + str(int(round(float(ppr)))) + '%') if ppr is not None else ''),
-            'uv': ('UV ' + str(int(round(float(duv))))) if duv is not None else 'UV --',
-            'sun': sr + ' / ' + ss
-        }
-    out = {
-        'short': icon + ' ' + t_s, 'fullLoc': full_loc,
-        'current': {'icon': icon, 'cond': cond, 'temp': t_s, 'feels': f_s, 'wind': wind, 'hum': hum, 'precip': precip_v + ' • UV ' + uv0, 'press': press},
-        'days': days
-    }
-    print(json.dumps(out, ensure_ascii=False))
-except Exception:
-    pass
-"]
-		stdout: SplitParser {
-			onRead: data => {
-				try {
-					let d = JSON.parse(data.trim())
-					if (d.short) {
-						root.weatherShort = d.short; root.weatherFullLoc = d.fullLoc || "Local Area"
-						if (d.current) root.weatherCurrent = d.current
-						if (d.days) root.weatherDays = d.days
-					}
-				} catch (e) {}
 			}
 		}
 	}
@@ -1680,7 +1695,7 @@ except Exception:
 									Rectangle {
 										implicitWidth: 38; implicitHeight: 38; radius: 10; color: root.withAlpha(root.color4, 0.2)
 										QsText { anchors.centerIn: parent; text: daySubCol.dayData ? (daySubCol.isToday ? root.weatherCurrent.icon : daySubCol.dayData.icon) : "󰖕"; color: root.color4; font.pixelSize: 19 }
-										MouseArea { anchors.fill: parent; onClicked: weatherProc.running = true }
+										MouseArea { anchors.fill: parent; onClicked: { root.weatherLoading = true; root.fetchWeather("") } }
 									}
 									ColumnLayout {
 										Layout.fillWidth: true; spacing: 1
