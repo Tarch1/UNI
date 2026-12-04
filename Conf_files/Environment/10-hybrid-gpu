@@ -1,6 +1,8 @@
 _pri_vendor=""
 _pri_dev=""
+_pri_card=""
 _sec_vendor=""
+_sec_card=""
 for _c in /sys/class/drm/card*; do
 	case "${_c##*/}" in card[0-9]|card[0-9][0-9]) ;; *) continue ;; esac
 	_dev="$_c/device"
@@ -11,13 +13,22 @@ for _c in /sys/class/drm/card*; do
 	if [ "$_bv" = "1" ]; then
 		_pri_vendor="$_vn"
 		_pri_dev="$_dv"
-	else
-		_sec_vendor="$_vn"
+		_pri_card="/dev/dri/${_c##*/}"
+	elif [ -z "$_sec_vendor" ]; then
+		case "$_vn" in
+			0x10de|0x1002|0x8086)
+				_sec_vendor="$_vn"
+				_sec_card="/dev/dri/${_c##*/}"
+				;;
+		esac
 	fi
 done
 
 if [ -n "$_pri_vendor" ] && [ -n "$_sec_vendor" ]; then
 	export DRI_PRIME=0
+	if [ -e "$_pri_card" ] && [ -e "$_sec_card" ]; then
+		export AQ_DRM_DEVICES="${_pri_card}:${_sec_card}"
+	fi
 	case "$_sec_vendor" in
 		0x10de)
 			export __NV_PRIME_RENDER_OFFLOAD=0
@@ -44,4 +55,4 @@ if [ -n "$_pri_vendor" ] && [ -n "$_sec_vendor" ]; then
 			;;
 	esac
 fi
-unset _c _dev _bv _vn _dv _pri_vendor _pri_dev _sec_vendor
+unset _c _dev _bv _vn _dv _pri_vendor _pri_dev _pri_card _sec_vendor _sec_card
