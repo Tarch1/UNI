@@ -6,7 +6,8 @@ fi
 
 unset DRI_PRIME __NV_PRIME_RENDER_OFFLOAD __NV_PRIME_RENDER_OFFLOAD_PROVIDER \
       __GLX_VENDOR_LIBRARY_NAME __EGL_VENDOR_LIBRARY_FILENAMES \
-      VK_LOADER_DRIVERS_DISABLE MESA_VK_DEVICE_SELECT VDPAU_DRIVER
+      VK_LOADER_DRIVERS_DISABLE MESA_VK_DEVICE_SELECT VDPAU_DRIVER \
+      QT_FFMPEG_DECODING_HW_DEVICE_TYPES LIBVA_DRIVER_NAME AQ_DRM_DEVICES
 
 _sec_vendor=""
 _sec_dev=""
@@ -17,10 +18,15 @@ for _c in /sys/class/drm/card*; do
 	[ -r "$_dev/vendor" ] && [ -r "$_dev/boot_vga" ] || continue
 	read -r _bv < "$_dev/boot_vga"
 	if [ "$_bv" = "0" ]; then
-		read -r _sec_vendor < "$_dev/vendor"
-		read -r _sec_dev < "$_dev/device"
-		_sec_pci=$(basename "$(readlink -f "$_dev")")
-		break
+		read -r _vn < "$_dev/vendor"
+		case "$_vn" in
+			0x10de|0x1002|0x8086)
+				_sec_vendor="$_vn"
+				read -r _sec_dev < "$_dev/device"
+				_sec_pci=$(basename "$(readlink -f "$_dev")")
+				break
+				;;
+		esac
 	fi
 done
 
@@ -29,6 +35,9 @@ case "$_sec_vendor" in
 		export __NV_PRIME_RENDER_OFFLOAD=1
 		export __NV_PRIME_RENDER_OFFLOAD_PROVIDER=NVIDIA-G0
 		export __GLX_VENDOR_LIBRARY_NAME=nvidia
+		if [ -f /usr/share/glvnd/egl_vendor.d/10_nvidia.json ]; then
+			export __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/10_nvidia.json
+		fi
 		export __VK_LAYER_NV_optimus=NVIDIA_only
 		;;
 	0x1002|0x8086)
