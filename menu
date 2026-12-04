@@ -37,11 +37,10 @@ ArchRepoSetup () {
 	local target_conf="${1:-/etc/pacman.conf}"
 	rm -rf /etc/pacman.d/gnupg/* 2>/dev/null || true ; mkdir -p /etc/pacman.d/gnupg ; chmod 700 /etc/pacman.d/gnupg
 	pacman-key --init ; pacman-key --populate artix
-	sed -i '/\[universe\]/,/^[[:space:]]*$/d' "$target_conf"
+	awk '/^[[:space:]]*\[(universe|extra|multilib)\][[:space:]]*$/{skip=1; next} /^[[:space:]]*\[/{skip=0} !skip' "$target_conf" > "${target_conf}.tmp" && mv -f "${target_conf}.tmp" "$target_conf"
 	printf '\n[universe]\nServer = https://universe.artixlinux.org/$arch\nServer = https://mirror1.artixlinux.org/universe/$arch\nServer = https://mirror.pascalpuffke.de/artix-universe/$arch\nServer = https://artixlinux.qontinuum.space/artixlinux/universe/os/$arch\nServer = https://mirror1.cl.netactuate.com/artix/universe/$arch\nServer = https://ftp.crifo.org/artix-universe/$arch\n' >> "$target_conf"
 	if [[ ! -f /etc/pacman.d/mirrorlist-arch ]]; then pacman -Sy --noconfirm artix-keyring archlinux-keyring artix-archlinux-support ; fi
-	if ! grep -q '^\[extra\]' "$target_conf"; then printf '\n# Arch\n[extra]\nInclude = /etc/pacman.d/mirrorlist-arch\n' >> "$target_conf" ; fi
-	if ! grep -q '^\[multilib\]' "$target_conf"; then printf '\n[multilib]\nInclude = /etc/pacman.d/mirrorlist-arch\n' >> "$target_conf" ; fi
+	printf '\n# Arch\n[extra]\nInclude = /etc/pacman.d/mirrorlist-arch\n\n[multilib]\nInclude = /etc/pacman.d/mirrorlist-arch\n' >> "$target_conf"
 	pacman-key --populate artix archlinux
 }
 DistroDetection () {
