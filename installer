@@ -88,11 +88,22 @@ DiskPartition () {
 	if grep -qs '/tmp/btrpool' /proc/mounts; then umount -R /tmp/btrpool 2>/dev/null || umount -R -l /tmp/btrpool 2>/dev/null || true ; fi
 	if grep -qs '/mnt' /proc/mounts; then
 		echo "[i] Found active mount point in /mnt. Unmounting..."
-		if command -v fuser &>/dev/null; then timeout -k 2 5 fuser -km /mnt 2>/dev/null || true ; fi
-		timeout -k 2 10 umount -R /mnt 2>/dev/null || timeout -k 2 10 umount -R -l /mnt 2>/dev/null || true
+		while read -r mp; do
+			[[ -n "$mp" ]] || continue
+			if command -v fuser &>/dev/null; then timeout -k 2 5 fuser -km "$mp" 2>/dev/null || true ; fi
+			timeout -k 2 10 umount "$mp" 2>/dev/null || true
+		done < <(findmnt -rn -o TARGET -R /mnt 2>/dev/null | tac || true)
+		if grep -qs '/mnt' /proc/mounts; then
+			echo "[!] CRITICAL: /mnt is still busy and cannot be cleanly unmounted. Reboot the Live ISO and re-run installer." >&2
+			return 1
+		fi
 	fi
 	if command -v vgchange &>/dev/null; then DM_DISABLE_UDEV=1 timeout -k 2 10 vgchange -an --noudevsync 2>/dev/null || true ; fi
-	for dev in /dev/mapper/crypt*; do [[ -b "$dev" ]] || continue ; DM_DISABLE_UDEV=1 timeout -k 2 10 cryptsetup close "${dev##*/}" 2>/dev/null || DM_DISABLE_UDEV=1 timeout -k 2 10 dmsetup remove -f --noudevsync "${dev##*/}" 2>/dev/null || true ; done
+	if command -v udevadm &>/dev/null; then udevadm settle --timeout=5 2>/dev/null || true ; fi
+	for dev in /dev/mapper/crypt*; do
+		[[ -b "$dev" ]] || continue
+		DM_DISABLE_UDEV=1 timeout -k 2 10 dmsetup remove --noudevsync "${dev##*/}" 2>/dev/null || DM_DISABLE_UDEV=1 timeout -k 2 10 cryptsetup close "${dev##*/}" 2>/dev/null || true
+	done
 	local live_pkgs=()
 	if ! command -v sgdisk &>/dev/null; then live_pkgs+=(gptfdisk) ; fi
 	if ! command -v parted &>/dev/null; then live_pkgs+=(parted) ; fi
@@ -114,8 +125,9 @@ DiskPartition () {
 		$PKGmanager$PKGinst "${PKGskp[@]}" "${live_pkgs[@]}" </dev/tty >/dev/tty 2>&1
 	fi
 	unmount_drive "$DRIVE"
-	if lsblk -rnpo TYPE "$DRIVE" 2>/dev/null | grep -qE '^(crypt|lvm|dm|raid)'; then
-		echo "[!] CRITICAL: $DRIVE is still held by active kernel mappings (crypt/lvm). Please reboot the Live ISO cleanly and re-run installer." >&2
+	local _drv_base="${DRIVE##*/}"
+	if lsblk -rnpo TYPE "$DRIVE" 2>/dev/null | grep -qE '^(crypt|lvm|dm|raid)' || compgen -G "/sys/class/block/${_drv_base}*/holders/*" >/dev/null; then
+		echo "[!] CRITICAL: $DRIVE is still held by active kernel mappings/holders. Please reboot the Live ISO cleanly and re-run installer." >&2
 		return 1
 	fi
 	for d in "$DRIVE"?* "$DRIVE"; do [[ -b "$d" ]] && wipefs -af "$d" 2>/dev/null || true ; done
