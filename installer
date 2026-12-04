@@ -114,7 +114,8 @@ DiskPartition () {
 	if [[ "${LVM:-0}" -eq 1 ]] && ! command -v vgcreate &>/dev/null; then live_pkgs+=(lvm2) ; fi
 	if [[ "$ADD_SETUP" -eq 1 && "$ADD_FORMAT" -eq 1 ]]; then
 		if [[ "$ADD_FS" == "ntfs" ]] && ! mkfs.ntfs --version &>/dev/null; then
-			if [[ "${OS,,}" == "void" ]]; then live_pkgs+=(ntfs-3g) ; else live_pkgs+=(libntfs-3g ntfs-3g ntfsprogs) ; fi
+			live_pkgs+=(ntfs-3g)
+			if [[ "${OS,,}" != "void" ]] && pacman -Si ntfsprogs &>/dev/null; then live_pkgs+=(ntfsprogs) ; fi
 		elif [[ "$ADD_FS" == "exfat" ]] && ! command -v mkfs.exfat &>/dev/null; then
 			if $PKGmanager$PKGchk exfat-utils &>/dev/null; then $PKGmanager$PKGrmv$PKGfrc "${PKGrsk[@]}" exfat-utils || true ; fi
 			live_pkgs+=(exfatprogs)
@@ -872,6 +873,7 @@ PKGcheck () {
 		if [[ -n "${repo_map[$gm_pkg]:-}" || "$os_l" == "void" ]]; then utility+=("$gm_pkg")
 		else AUR_PKGS+=("$gm_pkg") ; fi
 	fi
+	if [[ -n "${repo_map[ntfsprogs]:-}" ]]; then fs+=(ntfsprogs) ; fi
 	local y="amddrivers apps archive audio baselinux baseutils bluetooth bootloaderutility btrfsutility desktop displaymanager filemanager fonts fs grub grubbtrfs hardwareacceleration kernel limine logind microcode net nvidiadrivers print refind uki utility vulkan" ; local miss=()
 	for group in $y; do local -n current_group="$group" ; if [[ ${#current_group[@]} -eq 0 ]]; then continue ; fi ; local valid_pkgs=() ; for pkg in "${current_group[@]}"; do if [[ -n "${repo_map[$pkg]:-}" ]]; then valid_pkgs+=("$pkg") ; else miss+=("$pkg") ; fi ; done ; current_group=("${valid_pkgs[@]}") ; done
 	if [[ ${#miss[@]} -gt 0 ]]; then echo -e "\n[!] WARNING: Unavailable packages:\n$(printf ' - %s\n' "${miss[@]}" | sort -u)\n" ; printf '%s\n' "${miss[@]}" | sort -u > pkg_missed ; YesNoSel "Are these packages CRITICAL for installation? (Yes = Abort / No = Skip and continue)" ; if [[ "$CC" -eq 1 ]]; then echo "[-] Installation aborted by user." ; exit 0 ; else echo "[*] Missing packages removed." ; fi ; fi
