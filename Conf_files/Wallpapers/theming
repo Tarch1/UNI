@@ -560,7 +560,7 @@ calibrate_and_apply_colors() {
 		printf "#%s #%s\n", out_c[4], out_c[0]
 	}' "$src_json")"
 
-	rm -f "$SIL_TMP" 2>/dev/null || true
+	rm -f "$SIL_TMP" "$RAW_QS_JSON" 2>/dev/null || true
 	[[ -s "$qs_tmp" ]] && mv -f "$qs_tmp" "$QS_DIR/colors.json" || rm -f "$qs_tmp" 2>/dev/null || true
 
 	if [[ -f "$HOME/.config/niri/config.kdl" && -n "$n_c4" && -n "$n_c0" ]]; then
