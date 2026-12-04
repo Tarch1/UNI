@@ -63,14 +63,27 @@ elif [[ "${1:-}" == "--clipboard" ]]; then
 		pkill -u "$UID" -x spice-vdagent 2>/dev/null || true
 		exec spice-vdagent
 	fi
-	is_vmware=0; is_vbox=0
-	if command -v vmtoolsd >/dev/null 2>&1 && grep -qi "VMware" <<< "$pci_out"; then
-		is_vmware=1
+	start_vmusr() {
 		pkill -u "$UID" -f "vmtoolsd -n vmusr" 2>/dev/null || true
-		for _ in {1..40}; do [[ -n "${DISPLAY:-}" && -S "/tmp/.X11-unix/X${DISPLAY#:}" ]] && break; sleep 0.1; done
+		if command -v vmware-user >/dev/null 2>&1; then
+			XDG_SESSION_TYPE=x11 GDK_BACKEND=x11 vmware-user >/dev/null 2>&1 &
+		else
+			XDG_SESSION_TYPE=x11 GDK_BACKEND=x11 vmtoolsd -n vmusr >/dev/null 2>&1 &
+		fi
+	}
+	is_vmware=0; is_vbox=0
+	if { command -v vmware-user >/dev/null 2>&1 || command -v vmtoolsd >/dev/null 2>&1; } && grep -qi "VMware" <<< "$pci_out"; then
+		is_vmware=1
+		for _ in {1..50}; do
+			if [[ -z "${DISPLAY:-}" ]]; then
+				for _xs in /tmp/.X11-unix/X*; do [[ -S "$_xs" ]] && { export DISPLAY=":${_xs##*/X}"; break; }; done
+			fi
+			[[ -n "${DISPLAY:-}" && -S "/tmp/.X11-unix/X${DISPLAY#:}" ]] && break
+			sleep 0.1
+		done
 		xclip -o -selection clipboard >/dev/null 2>&1 || true
 		sleep 0.3
-		GDK_BACKEND=x11 vmtoolsd -n vmusr >/dev/null 2>&1 &
+		start_vmusr
 	elif command -v VBoxClient >/dev/null 2>&1 && grep -qiE "VirtualBox|InnoTek" <<< "$pci_out"; then
 		is_vbox=1
 		pkill -u "$UID" -x VBoxClient 2>/dev/null || true
@@ -85,13 +98,12 @@ elif [[ "${1:-}" == "--clipboard" ]]; then
 		pgrep -u "$UID" -x "niri|Hyprland" >/dev/null || exit 0
 		now_ts=${EPOCHSECONDS:-0}
 		if (( is_vmware == 1 && now_ts - last_ts > 5 )); then
-			pkill -u "$UID" -f "vmtoolsd -n vmusr" 2>/dev/null || true
 			sleep 0.3
-			GDK_BACKEND=x11 vmtoolsd -n vmusr >/dev/null 2>&1 &
+			start_vmusr
 		fi
 		last_ts=$now_ts
 		x=$(xclip -o -selection clipboard -t UTF8_STRING 2>/dev/null || true)
-		w=$(wl-paste -n -t "text/plain;charset=utf-8" 2>/dev/null || true)
+		w=$(wl-paste -n -t text 2>/dev/null || true)
 		if [[ -n "$x" && "$x" != "$old_x" ]]; then
 			old_x="$x"; old_w="$x"; printf "%s" "$x" | wl-copy
 		elif [[ -n "$w" && "$w" != "$old_w" ]]; then
