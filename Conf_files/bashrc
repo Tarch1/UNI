@@ -1,9 +1,6 @@
-if (( EUID != 0 )); then
-	if command -v fortune &>/dev/null && command -v cowthink &>/dev/null; then fortune -c | cowthink -r; fi
-	command -v fastfetch &>/dev/null && fastfetch
-else
-	command -v fastfetch &>/dev/null && fastfetch
-fi
+[[ $- != *i* ]] && return
+if (( EUID != 0 )) && command -v fortune &>/dev/null && command -v cowthink &>/dev/null; then fortune -c | cowthink -r; fi
+command -v fastfetch &>/dev/null && fastfetch
 timer_start () {
 	[[ -v COMP_LINE || -v READLINE_LINE || "$BASH_COMMAND" == "$PROMPT_COMMAND" ]] && return
 	timer_start="${timer_start:-${EPOCHREALTIME/[.,]/}}"
