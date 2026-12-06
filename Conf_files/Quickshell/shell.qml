@@ -329,8 +329,7 @@ ShellRoot {
 	property string hyprSig: Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE")
 	property bool isVM: Quickshell.env("QSG_RENDER_LOOP") === "basic"
 	property bool isHyprland: Quickshell.env("XDG_CURRENT_DESKTOP") === "Hyprland"
-	property bool isGreeterMode: Quickshell.env("QS_GREETER") === "1"
-	property bool isInitialLogin: Quickshell.env("QS_START_LOCKED") === "1" || isGreeterMode
+	property bool isInitialLogin: Quickshell.env("QS_START_LOCKED") === "1"
 	property bool hasBacklight: false
 	property bool blurActive: cfgEnableBlur && !isVM
 	property bool animActive: cfgEnableAnimations
@@ -434,7 +433,7 @@ ShellRoot {
 
 	property var usersList: [currentSessionUser]; property int selectedUserIdx: 0
 	property string selectedUser: (usersList.length > 0 && selectedUserIdx >= 0 && selectedUserIdx < usersList.length) ? usersList[selectedUserIdx] : currentSessionUser
-	property bool isSwitchingUser: !isGreeterMode && selectedUser !== currentSessionUser
+	property bool isSwitchingUser: selectedUser !== currentSessionUser
 	property bool authError: false; property bool authBusy: false; property bool lockPromptActive: false; property string pendingPassword: ""
 	property bool showLiveLockWall: animWallpapers && cfgLockKeepAnimated && (isVideoFile || isAnimatedGif)
 	property string lockWeatherMain: weatherShort + (!weatherShort.includes("--") && weatherCurrent.cond ? ("   •   " + weatherCurrent.cond) : "")
@@ -541,7 +540,7 @@ ShellRoot {
 		const cmds = {
 			"poweroff": "loginctl poweroff 2>/dev/null || sudo -n poweroff 2>/dev/null || poweroff",
 			"reboot": "loginctl reboot 2>/dev/null || sudo -n reboot 2>/dev/null || reboot",
-			"suspend": "sleep 0.3; if { [ -f /etc/elogind/sleep.conf.d/10-installer-hibernate.conf ] || [ -f /etc/systemd/sleep.conf.d/10-installer-hibernate.conf ]; } && grep -qi discharging /sys/class/power_supply/BAT*/status 2>/dev/null; then loginctl suspend-then-hibernate 2>/dev/null || loginctl suspend; else loginctl suspend 2>/dev/null || sudo -n zzz 2>/dev/null || zzz; fi",
+			"suspend": "/usr/bin/qs-session --suspend",
 			"hibernate": "sleep 0.3; loginctl hibernate 2>/dev/null || sudo -n ZZZ 2>/dev/null || ZZZ"
 		}
 		if (cmds[action]) runCmd(cmds[action])
@@ -961,10 +960,7 @@ ShellRoot {
 				ws=$(niri msg -j workspaces 2>/dev/null | jq -r '([.[] | select(.is_focused) | .output][0] // [.[] | select(.is_active) | .output][0] // .[0].output) as $o | [.[] | select(.output == $o)] | sort_by(.idx) | map((.idx|tostring)+\":\"+(if .is_active then \"1\" else \"0\" end)+\":\"+(if .active_window_id != null then \"1\" else \"0\" end)) | join(\" \")' 2>/dev/null)
 				[[ \"$QS_ANIM\" == \"1\" ]] && niri msg focused-window 2>/dev/null | grep -qiE 'fullscreen.*yes|is_fullscreen.*true' && fs=1
 			elif [[ -n \"$HYPRLAND_INSTANCE_SIGNATURE\" ]]; then
-				act=$(hyprctl activeworkspace -j 2>/dev/null | awk -F': ' '/\"id\":/{gsub(/,/,\"\",$2);print $2;exit}')
-				occ_l=$(hyprctl workspaces -j 2>/dev/null | awk 'BEGIN{RS=\"}\"}/\"windows\": *[1-9]/{match($0,/\"id\": *[0-9]+/);print substr($0,RSTART+5,RLENGTH-5)}')
-				max_ws=5; for w in $act $occ_l; do (( w > max_ws && w <= 10 )) && max_ws=$w; done
-				ws=\"\"; for ((i=1; i<=max_ws; i++)); do a=0; [[ \"$i\" == \"$act\" ]] && a=1; o=0; echo \"$occ_l\" | grep -qx \"$i\" && o=1; ws+=\"$i:$a:$o \"; done
+				ws=$({ hyprctl activeworkspace -j; hyprctl workspaces -j; } 2>/dev/null | jq -rs 'if length>=2 then (.[0].id // 1) as $act | ([.[1][]? | select((.id // 0) > 0 and (.windows // 0) > 0) | .id]) as $occ | (([5, (if $act > 0 and $act <= 10 then $act else 1 end)] + [$occ[] | select(. <= 10)]) | max) as $mx | [range(1; $mx + 1) | . as $i | ($i|tostring) + \":\" + (if $i == $act then \"1\" else \"0\" end) + \":\" + (if ($occ | index($i)) != null then \"1\" else \"0\" end)] | join(\" \") else empty end' 2>/dev/null)
 				[[ \"$QS_ANIM\" == \"1\" ]] && hyprctl activewindow -j 2>/dev/null | grep -qE '\"fullscreen\": *(1|2|true)' && fs=1
 			fi
 			if [[ \"$QS_ANIM\" == \"1\" || \"$QS_DPMS\" == \"1\" ]]; then
@@ -1315,7 +1311,7 @@ ShellRoot {
 	Variants {
 		model: Quickshell.screens
 		QsLayerWin {
-			visible: root.barVisible && !root.isGreeterMode
+			visible: root.barVisible
 			WlrLayershell.layer: WlrLayer.Top; WlrLayershell.namespace: "waybar-spacer"; WlrLayershell.exclusionMode: ExclusionMode.Normal; exclusiveZone: 40
 			anchors.left: true; anchors.right: true; implicitHeight: 40
 		}
@@ -2255,7 +2251,7 @@ ShellRoot {
 								Keys.onLeftPressed: event => { if (text.length === 0 && root.usersList.length > 1) { root.cycleUser(-1); event.accepted = true } }
 								Keys.onRightPressed: event => { if (text.length === 0 && root.usersList.length > 1) { root.cycleUser(1); event.accepted = true } }
 								Keys.onEscapePressed: { text = ""; root.authError = false; root.lockPromptActive = false }
-								Keys.onReturnPressed: { if (root.authBusy || text === "") return; root.authError = false; root.authBusy = true; root.pendingPassword = text; text = ""; if (root.isSwitchingUser || root.isGreeterMode) switchAuthProc.running = true; else pamLock.start() }
+								Keys.onReturnPressed: { if (root.authBusy || text === "") return; root.authError = false; root.authBusy = true; root.pendingPassword = text; text = ""; if (root.isSwitchingUser) switchAuthProc.running = true; else pamLock.start() }
 							}
 							QsText {
 								id: errStatusTxt; anchors { centerIn: parent; verticalCenterOffset: -3 } visible: pwLockInput.text.length === 0 && (root.authError || root.authBusy)
