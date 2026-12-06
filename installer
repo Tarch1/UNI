@@ -35,8 +35,8 @@ unmount_drive () {
 			lvm)					if command -v lvchange &>/dev/null; then DM_DISABLE_UDEV=1 timeout -k 2 10 lvchange -an --noudevsync "$dev" 2>/dev/null || true ; fi
 									if command -v dmsetup &>/dev/null; then DM_DISABLE_UDEV=1 timeout -k 2 10 dmsetup remove -f --noudevsync "$dm_name" 2>/dev/null || true ; fi
 									;;
-			crypt)					if command -v cryptsetup &>/dev/null; then DM_DISABLE_UDEV=1 timeout -k 2 10 cryptsetup close "$dm_name" 2>/dev/null || true ; fi
-									if command -v dmsetup &>/dev/null; then DM_DISABLE_UDEV=1 timeout -k 2 10 dmsetup remove -f --noudevsync "$dm_name" 2>/dev/null || true ; fi
+			crypt)					if command -v dmsetup &>/dev/null; then DM_DISABLE_UDEV=1 timeout -k 2 10 dmsetup remove --noudevsync "$dm_name" 2>/dev/null || true ; fi
+									if [[ -b "/dev/mapper/$dm_name" ]] && command -v cryptsetup &>/dev/null; then DM_DISABLE_UDEV=1 timeout -k 2 10 cryptsetup close "$dm_name" 2>/dev/null || true ; fi
 									;;
 			raid*)					if command -v mdadm &>/dev/null; then timeout -k 2 10 mdadm --stop "$dev" 2>/dev/null || true ; fi
 									;;
@@ -154,8 +154,9 @@ DiskPartition () {
 	echo "DRIVE=$DRIVE DEVICE=$DEVICE"
 	if [[ "$ADD_SETUP" -eq 1 && "$ADD_FORMAT" -eq 1 && -n "$ADD_DRIVE" ]]; then
 		unmount_drive "$ADD_DRIVE"
-		if lsblk -rnpo TYPE "$ADD_DRIVE" 2>/dev/null | grep -qE '^(crypt|lvm|dm|raid)'; then
-			echo "[!] CRITICAL: $ADD_DRIVE is still held by active kernel mappings (crypt/lvm). Please reboot the Live ISO cleanly and re-run installer." >&2
+		local _add_base="${ADD_DRIVE##*/}"
+		if lsblk -rnpo TYPE "$ADD_DRIVE" 2>/dev/null | grep -qE '^(crypt|lvm|dm|raid)' || compgen -G "/sys/class/block/${_add_base}*/holders/*" >/dev/null; then
+			echo "[!] CRITICAL: $ADD_DRIVE is still held by active kernel mappings/holders. Please reboot the Live ISO cleanly and re-run installer." >&2
 			return 1
 		fi
 		for d in "$ADD_DRIVE"?* "$ADD_DRIVE"; do [[ -b "$d" ]] && wipefs -af "$d" 2>/dev/null || true ; done
@@ -394,8 +395,10 @@ FStabGen () {
 		printf '/dev/mapper/cryptswap none swap defaults 0 0\n' >> /mnt/etc/fstab
 	fi
 	local users_gid ; users_gid=$(awk -F: '$1=="users"{print $3; exit}' /mnt/etc/group 2>/dev/null || true) ; users_gid="${users_gid:-1000}"
-	sed -i -E -e '/\/media\// s/relatime/noatime,nofail/' \
-		-e "/[[:space:]]exfat[[:space:]]/ s/^([^#[:space:]][^[:space:]]*[[:space:]]+[^[:space:]]+[[:space:]]+exfat[[:space:]]+)[^[:space:]]+[[:space:]]+[0-9]+[[:space:]]+[0-9]+[[:space:]]*$/\1rw,noatime,nofail,uid=1000,gid=${users_gid},umask=0002\t0 0/" /mnt/etc/fstab
+	sed -i -E \
+		-e '/\/media\// s/relatime/noatime,nofail/' \
+		-e '/\/media\// s/[[:space:]]fuseblk[[:space:]]/\tntfs-3g\t/' \
+		-e "/\/media\// s/^([^#[:space:]][^[:space:]]*[[:space:]]+[^[:space:]]+[[:space:]]+(exfat|ntfs|ntfs3|ntfs-3g)[[:space:]]+)[^[:space:]]+[[:space:]]+[0-9]+[[:space:]]+[0-9]+[[:space:]]*$/\1rw,noatime,nofail,uid=1000,gid=${users_gid},umask=0002\t0 0/" /mnt/etc/fstab
 	if [[ "${OS,,}" == "artix" && "$init_sys" == "openrc" && "$SWAP" == "swapfile" && "$FS" == "btrfs" && -f /mnt/etc/conf.d/swap ]]; then
 		sed -i -e 's/^#rc_before="!localmount"/rc_before="!localmount"/' \
 			-e 's/^#rc_need="localmount"/rc_need="localmount"/' /mnt/etc/conf.d/swap
@@ -531,7 +534,29 @@ ServiceSetup () {
 		if [[ "$CPU_TYPE" == "Intel" || "$CPU_TYPE" == "Both" ]]; then Services+=( thermald ) ; fi
 	fi
 	if [[ "$VBTsel" -eq 1 && "$VM_TYPE" == "vbox" && "$os_l" != "artix" ]]; then Services+=( vboxservice ) ; fi
-	if [[ "$VBTsel" -eq 1 && "$VM_TYPE" == "vmware" && "$os_l" == "arch" ]]; then Services+=( vmtoolsd ) ; fi
+	if [[ "$VBTsel" -eq 1 && "$VM_TYPE" == "vmware" ]]; then
+		if [[ "$os_l" == "arch" ]]; then
+			Services+=( vmtoolsd )
+		elif [[ "$os_l:$init_sys" == "artix:openrc" ]]; then
+			if [[ ! -f /mnt/etc/init.d/vmtoolsd ]]; then
+				printf '#!/sbin/openrc-run\nname="VMware Tools Daemon"\ncommand="/usr/bin/vmtoolsd"\ncommand_background="yes"\npidfile="/run/${RC_SVCNAME}.pid"\ndepend() {\n\tneed localmount\n\tafter dbus\n}\n' > /mnt/etc/init.d/vmtoolsd
+				chmod +x /mnt/etc/init.d/vmtoolsd
+			fi
+			Services+=( vmtoolsd )
+		elif [[ "$os_l:$init_sys" =~ ^(void:.*|artix:runit)$ ]]; then
+			local vm_sv="/mnt/etc/sv/vmtoolsd" ; if [[ "$os_l" == "artix" ]]; then vm_sv="/mnt/etc/runit/sv/vmtoolsd" ; fi
+			if [[ ! -d "$vm_sv" ]]; then
+				mkdir -p "$vm_sv" ; printf '#!/bin/sh\nexec /usr/bin/vmtoolsd\n' > "$vm_sv/run" ; chmod +x "$vm_sv/run"
+			fi
+			Services+=( vmtoolsd )
+		elif [[ "$os_l:$init_sys" == "artix:dinit" ]]; then
+			if [[ ! -f /mnt/etc/dinit.d/vmtoolsd && ! -f /mnt/usr/lib/dinit.d/vmtoolsd ]]; then
+				mkdir -p /mnt/etc/dinit.d
+				printf 'type = process\ncommand = /usr/bin/vmtoolsd\nrestart = true\n' > /mnt/etc/dinit.d/vmtoolsd
+			fi
+			Services+=( vmtoolsd )
+		fi
+	fi
 	if [[ "$dm_l" =~ ^(ly|greetd|lightdm|sddm|gdm)$ ]]; then Services+=( "$dm_l" ) ; fi
 	if [[ "${GPUMANAGERsel,,}" == "cardwire" ]]; then
 		if [[ "$os_l:$init_sys" == "artix:openrc" ]]; then
@@ -917,7 +942,7 @@ UserSetup () {
 	printf '[System]\nIconThemeName=Papirus-Dark\nFallbackIconThemeName=AdwaitaLegacy\nUseFallbackIconTheme=true\n\n[Window]\nSidePaneMode=places\nAlwaysShowTabs=true\n' > "$ucfg/pcmanfm-qt/default/settings.conf"
 	printf '[text]\ndarkColorScheme=true\ndarkBgColorValue=30\nlightBgColorValue=222\nfont="JetBrainsMono Nerd Font,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0"\nshowWhiteSpace=false\n\n[window]\nhideSearchbar=true\n' > "$ucfg/featherpad/fp.conf"
 	printf '[ColorScheme]\nactive_colors=%s\ndisabled_colors=%s\ninactive_colors=%s\n' "$qt_act" "$qt_dis" "$qt_act" > "$ucfg/qt6ct/colors/wallust.conf"
-	printf '[Appearance]\ncolor_scheme_path=/home/%s/.config/qt6ct/colors/wallust.conf\ncustom_palette=true\nicon_theme=Papirus-Dark\nstandard_dialogs=default\nstyle=Fusion\n\n[Fonts]\ngeneral="JetBrainsMono Nerd Font,10,-1,5,50,0,0,0,0,0"\nfixed="JetBrainsMono Nerd Font,10,-1,5,50,0,0,0,0,0"\n' "$UN" > "$ucfg/qt6ct/qt6ct.conf"
+	printf '[Appearance]\ncolor_scheme_path=/home/%s/.config/qt6ct/colors/wallust.conf\ncustom_palette=true\nicon_theme=Papirus-Dark\nstandard_dialogs=default\nstyle=Fusion\n\n[Fonts]\ngeneral="JetBrainsMono Nerd Font,10,-1,5,400,0,0,0,0,0"\nfixed="JetBrainsMono Nerd Font,10,-1,5,400,0,0,0,0,0"\n' "$UN" > "$ucfg/qt6ct/qt6ct.conf"
 	printf 'include "/usr/share/nano/*.nanorc"\nset linenumbers\n' > /mnt/etc/nanorc
 	printf '[Default]\nsave_dir=/home/%s/Pictures/Screenshots\nsave_filename_format=swappy-%%Y%%m%%d-%%H%%M%%S.png\nshow_panel=false\nline_size=5\ntext_size=20\ntext_font=sans-serif\npaint_mode=brush\nearly_exit=false\nfill_shape=false\n' "$UN" > "$ucfg/swappy/config"
 
@@ -953,7 +978,7 @@ UserSetup () {
 		fi
 		if [[ "$w_ok" -eq 0 ]]; then echo "[!] Error: Wallust installation failed across all sources." >&2 ; false ; fi
 
-		echo "Refining user..." ; mkdir -p "$ucfg"/{hypr,wallpapers/{day,night,day_animated,night_animated}} "$uhome/.cache"
+		echo "Refining user..." ; mkdir -p "$ucfg"/{hypr,quickshell,wallpapers/{day,night,day_animated,night_animated}} "$uhome/.cache"
 		for conf in "${SCRIPT_DIR}/Conf_files/"*; do
 			if [[ -d "$conf" && ! "$conf" =~ (Hyprland|Niri|Hyprlock|Mango|Environment)$ ]]; then
 				local bname ; bname=$(basename "$conf")
@@ -991,7 +1016,7 @@ UserSetup () {
 			)
 			if [[ "$UI" == "Quickshell" ]]; then w_seds+=( -e '/\[templates\.fuzzel\]/,/^$/d' -e '/\[templates\.waybar\]/,/^$/d' ) ; fi
 			sed -i "${w_seds[@]}" "$ucfg/wallust/wallust.toml"
-			if [[ "$UI" == "Quickshell" ]]; then printf '\n[templates.quickshell]\ntemplate = "colors-quickshell.json"\ntarget = "~/.config/quickshell/colors.json"\n' >> "$ucfg/wallust/wallust.toml" ; fi
+			printf '\n[templates.quickshell]\ntemplate = "colors-quickshell.json"\ntarget = "~/.config/quickshell/colors.json"\n' >> "$ucfg/wallust/wallust.toml"
 		fi
 		if [[ -f "$ucfg/wallust/templates/colors-quickshell.json" ]]; then sed -i "s|\"uiBlur\": *[a-z]*|\"uiBlur\": $init_fx|" "$ucfg/wallust/templates/colors-quickshell.json" ; fi
 
@@ -1030,7 +1055,7 @@ UserSetup () {
 			fi
 			local qs_env="${va_drv:+LIBVA_DRIVER_NAME=$va_drv }QT_FFMPEG_DECODING_HW_DEVICE_TYPES=vaapi QSG_RHI_BACKEND=opengl QT_LOGGING_RULES=qt.qpa.wayland.textinput=false"
 			if [[ "$VBTsel" -eq 1 ]]; then qs_env="QT_FFMPEG_DECODING_HW_DEVICE_TYPES=none QSG_RHI_BACKEND=opengl QSG_RENDER_LOOP=basic QT_LOGGING_RULES=qt.qpa.wayland.textinput=false" ; fi
-			local qs_loop="while :; do env $qs_env quickshell; [[ -f /tmp/qs_lock_active_\$UID ]] || break; sleep 1; done"
+			local qs_loop="while :; do env $qs_env quickshell; [[ -f \${XDG_RUNTIME_DIR:-/run/user/\$UID}/qs_lock_active ]] || break; export QS_START_LOCKED=1; sleep 1; done"
 			if [[ -f "$ucfg/hypr/hypridle.conf" ]]; then
 				sed -i -e "s|lock_cmd = .*|lock_cmd = quickshell ipc call lock lock|" -e "s|loginctl lock-session|quickshell ipc call lock lock|g" "$ucfg/hypr/hypridle.conf"
 			fi
