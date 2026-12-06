@@ -367,7 +367,6 @@ PYEOF
 						if (uy > 2 && !is_bg[u - gw] && !comp[u - gw]) { comp[u - gw] = cid; cq[ch_tail++] = u - gw }
 						if (uy < gh - 3 && !is_bg[u + gw] && !comp[u + gw]) { comp[u + gw] = cid; cq[ch_tail++] = u + gw }
 					}
-					comp_sz[cid] = c_size
 					if (c_size >= int(tot * 0.025) && c_size <= int(tot * 0.30)) {
 						cx = (sum_x / c_size) / gw - 0.5; cy = (sum_y / c_size) / gh - 0.5
 						sc = c_size * clamp(1.0 - (cx * cx * 2.2 + cy * cy * 2.2), 0.25, 1.0)
@@ -478,12 +477,11 @@ calibrate_and_apply_colors() {
 		return sprintf("#ff%s, #ff%s, #ff%s, #ff%s, #ff%s, #ff%s, #ff%s, #ff%s, #ff%s, #ff%s, #ff%s, #ff%s, #ff%s, #ff%s, #ff%s, #ff%s, #ff%s, #ff%s, #ff%s, #ff%s, #80%s", txt, c0_hex, c0_hex, c0_hex, bg_hex, c0_hex, txt, txt, txt, bg_hex, c0_hex, bg_hex, hl, bg_hex, out_c[4], out_c[5], c0_hex, txt, c0_hex, txt, txt)
 	}
 	BEGIN {
-		raw_bg = "1e1e2e"; raw_fg = "cdd6f4"; sil = ""
+		raw_bg = "1e1e2e"; sil = ""
 		if (sil_file != "") { getline sil < sil_file; close(sil_file) }
 		for (i = 0; i < 16; i++) raw_c[i] = "89b4fa"
 	}
 	/"background":/ { gsub(/^#/, "", $4); raw_bg = $4 }
-	/"foreground":/ { gsub(/^#/, "", $4); raw_fg = $4 }
 	/"color[0-9]+":/ {
 		k = $2; sub(/^color/, "", k); idx = int(k)
 		if (idx >= 0 && idx <= 15) { gsub(/^#/, "", $4); raw_c[idx] = $4 }
@@ -581,7 +579,7 @@ calibrate_and_apply_colors() {
 
 if [[ "${1:-}" == "--init-only" ]]; then
 	shift
-	trap 'rm -f "$SIL_TMP" 2>/dev/null || true' EXIT
+	trap 'rm -f "$SIL_TMP" "$RAW_QS_JSON" 2>/dev/null || true' EXIT
 	calibrate_and_apply_colors "${1:-night}" "${2:-}" "${3:-static}" "${4:-true}" "${5:-true}" "${6:-false}"
 	exit $?
 fi
@@ -598,7 +596,7 @@ shift
 
 cleanup_daemon() {
 	pkill -P $$ 2>/dev/null || true
-	rm -f "$SIL_TMP" 2>/dev/null || true
+	rm -f "$SIL_TMP" "$RAW_QS_JSON" 2>/dev/null || true
 	[[ -f "$PIDFILE" && "$(<"$PIDFILE")" == "$$" ]] && rm -f "$PIDFILE" 2>/dev/null || true
 }
 trap cleanup_daemon EXIT
