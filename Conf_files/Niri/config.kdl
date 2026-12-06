@@ -89,17 +89,39 @@ animations {
 		spring damping-ratio=0.85 stiffness=800 epsilon=0.0001
 	}
 }
+// --- BLUR ---
+blur {
+	passes 4
+	offset 6
+	noise 0.02
+	saturation 1.15
+}
 
 // --- WINDOW & LAYER RULES ---
 window-rule {
 	geometry-corner-radius 10
 	clip-to-geometry true
+	shadow {
+		off // qs-shadow
+		softness 18
+		spread 2
+		offset x=0 y=4
+		color "#00000070"
+	}
 }
 
 window-rule {
 	match app-id="^(kitty|pcmanfm-qt|featherpad)$"
-	opacity 0.88
 	draw-border-with-background false
+	background-effect {
+		blur true // qs-blur
+		xray false
+	}
+}
+
+window-rule {
+	match app-id="^(pcmanfm-qt|featherpad)$"
+	opacity 0.88
 }
 
 window-rule {
@@ -115,8 +137,12 @@ window-rule {
 }
 
 layer-rule {
-	match namespace="^waybar$"
+	match namespace="^(waybar|swaync-notification-window)$"
 	place-within-backdrop false
+	background-effect {
+		blur true // qs-blur
+		xray false
+	}
 }
 
 // --- KEYBINDINGS ---
