@@ -480,9 +480,9 @@ KernelSetup () {
 		printf 'ACTION=="add|bind", SUBSYSTEM=="pci", %s, TEST=="power/control", ATTR{power/control}="auto"\n' "$rule" >> /mnt/etc/udev/rules.d/80-gpu-pm.rules
 	done
 	if [[ ${#nvidiadrivers[@]} -gt 0 ]]; then
-		modules+=(nvidia nvidia_modeset nvidia_uvm nvidia_drm)
+		if [[ "${HIB:-0}" -eq 0 ]]; then modules+=(nvidia nvidia_modeset nvidia_uvm nvidia_drm) ; fi
 		mkdir -p /mnt/etc/modprobe.d
-		printf 'blacklist nouveau\noptions nouveau modeset=0\noptions nvidia-drm modeset=1 fbdev=1\noptions nvidia NVreg_DynamicPowerManagement=0x02 NVreg_PreserveVideoMemoryAllocations=1 NVreg_TemporaryFilePath=/var/tmp NVreg_UsePageAttributeTable=1\n' > /mnt/etc/modprobe.d/nvidia.conf
+		printf 'blacklist nouveau\noptions nouveau modeset=0\noptions nvidia-drm modeset=1 fbdev=1\noptions nvidia NVreg_DynamicPowerManagement=0x02 NVreg_PreserveVideoMemoryAllocations=1 NVreg_TemporaryFilePath=/var/tmp NVreg_EnableS0ixPowerManagement=1\n' > /mnt/etc/modprobe.d/nvidia.conf
 	fi
 	local kver ; kver="$(basename "$(find /mnt/usr/lib/modules/ -maxdepth 1 -mindepth 1 -type d ! -name 'extramodules*' -print -quit)")"
 	case "$IRF" in
@@ -493,7 +493,10 @@ KernelSetup () {
 					if [[ "${LVM:-0}" -eq 1 ]]; then d_opts+='add_dracutmodules+=" lvm "\n' ; fi
 					if [[ "${HIB:-0}" -eq 1 && -n "$RESUME_DEV" ]]; then d_opts+='add_dracutmodules+=" resume "\n' ; fi
 					if [[ "$FS" == "btrfs" ]]; then d_opts+='add_dracutmodules+=" btrfs "\n' ; fi
-					if [[ ${#nvidiadrivers[@]} -gt 0 ]]; then d_opts+='force_drivers+=" nvidia nvidia_modeset nvidia_uvm nvidia_drm "\n' ; fi
+					if [[ ${#nvidiadrivers[@]} -gt 0 ]]; then
+						if [[ "${HIB:-0}" -eq 1 ]]; then d_opts+='omit_drivers+=" nvidia nvidia_modeset nvidia_uvm nvidia_drm "\n'
+						else d_opts+='force_drivers+=" nvidia nvidia_modeset nvidia_uvm nvidia_drm "\n' ; fi
+					fi
 					local d_flag="--hostonly" ; if [[ "$IRFS" == "Universal" ]]; then d_flag="--no-hostonly" ; fi
 					if [[ "${OS,,}" == "void" ]]; then
 						if [[ "$IRFS" == "Universal" ]]; then d_opts+='hostonly="no"\n' ; else d_opts+='hostonly="yes"\n' ; fi
@@ -508,7 +511,10 @@ KernelSetup () {
 					b_opts+="\nmodules: ahci,ata_piix,sd_mod,nvme,vmd" ; local b_flag=""
 					if [[ "$IRFS" == "Universal" ]]; then b_opts="universal: true\n$b_opts" ; b_flag="--universal" ; fi
 					if [[ "$FS" == "btrfs" ]]; then b_opts+=",btrfs" ; fi
-					if [[ ${#nvidiadrivers[@]} -gt 0 ]]; then b_opts+=",nvidia,nvidia_modeset,nvidia_uvm,nvidia_drm" ; fi
+					if [[ ${#nvidiadrivers[@]} -gt 0 ]]; then
+						if [[ "${HIB:-0}" -eq 1 ]]; then b_opts+=",-nvidia,-nvidia_modeset,-nvidia_uvm,-nvidia_drm"
+						else b_opts+=",nvidia,nvidia_modeset,nvidia_uvm,nvidia_drm" ; fi
+					fi
 					if [[ "${LVM:-0}" -eq 1 ]]; then b_opts+="\nenable_lvm: true" ; fi
 					if [[ "${CRYPT:-0}" -eq 1 && -n "$CRYPT_ROOT_UUID" ]]; then
 						install -m 600 /dev/null /mnt/etc/booster-crypttab
@@ -595,7 +601,7 @@ ServiceSetup () {
 	if [[ "$init_sys" == "systemd" ]]; then CR systemctl --global enable pipewire.socket pipewire-pulse.socket wireplumber.service ; fi
 	if [[ "$IS_LAPTOP" -eq 1 && ! ( "$os_l" == "arch" && "$DE" =~ ^(KDE|GNOME|COSMIC)$ ) ]]; then
 		mkdir -p /mnt/etc/tlp.d
-		printf 'RUNTIME_PM_ON_AC=auto\nRUNTIME_PM_ON_BAT=auto\n' > /mnt/etc/tlp.d/10-gpu-pm.conf
+		printf 'RUNTIME_PM_ON_AC=auto\nRUNTIME_PM_ON_BAT=auto\nPLATFORM_PROFILE_ON_AC="balanced"\nPLATFORM_PROFILE_ON_BAT="low-power cool quiet"\n' > /mnt/etc/tlp.d/10-gpu-pm.conf
 	fi
 	if [[ -f "${SCRIPT_DIR}/Conf_files/Environment/51-android.rules" ]]; then install -Dm644 "${SCRIPT_DIR}/Conf_files/Environment/51-android.rules" /mnt/etc/udev/rules.d/51-android.rules ; fi
 	if [[ -f "${SCRIPT_DIR}/Conf_files/Environment/10-hybrid-gpu" ]]; then install -Dm644 "${SCRIPT_DIR}/Conf_files/Environment/10-hybrid-gpu" /mnt/etc/profile.d/10-hybrid-gpu.sh ; fi
