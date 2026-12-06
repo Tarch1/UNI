@@ -532,7 +532,7 @@ ShellRoot {
 	}
 	function openSubmenu(sub) { clearSubState(); sysSubmenu = sub; if (sub !== "") deferPollTimer.restart() }
 	function triggerOsd(mode) { if (!audioReady && mode !== "brightness") return; osdMode = mode; osdTimer.restart() }
-	function triggerLock() { setPanel("none"); let idx = usersList.indexOf(currentSessionUser); if (idx >= 0) selectedUserIdx = idx; screenLocked = true }
+	function triggerLock() { setPanel("none"); let idx = usersList.indexOf(currentSessionUser); if (idx >= 0) selectedUserIdx = idx; runCmd("touch \"${XDG_RUNTIME_DIR:-/run/user/$UID}/qs_lock_active\" 2>/dev/null || true"); screenLocked = true }
 
 	function execPower(action) {
 		if (action === "lock") { triggerLock(); return }
@@ -547,7 +547,7 @@ ShellRoot {
 		if (cmds[action]) runCmd(cmds[action])
 	}
 	function cleanExitSession(targetUser) {
-		let sw = targetUser !== "" ? ("sudo -n /usr/bin/qs-session --switch " + shQuote(targetUser) + " 2>/dev/null || true; ") : "rm -f /tmp/qs_lock_active_$UID 2>/dev/null || true; "
+		let sw = "rm -f \"${XDG_RUNTIME_DIR:-/run/user/$UID}/qs_lock_active\" 2>/dev/null || true; " + (targetUser !== "" ? ("sudo -n /usr/bin/qs-session --switch " + shQuote(targetUser) + " 2>/dev/null || true; ") : "")
 		let clean = "pkill -u \"$UID\" -f '[t]heming --daemon|[q]s-session --clipboard' 2>/dev/null || true; pkill -u \"$UID\" -x 'hypridle|wlsunset|wf-recorder' 2>/dev/null || true; [ -d /run/systemd/system ] || pkill -u \"$UID\" -x 'wireplumber|pipewire-pulse|pipewire' 2>/dev/null || true; "
 		runCmd(sw + clean + "niri msg action quit -s 2>/dev/null || hyprctl dispatch exit 2>/dev/null || loginctl terminate-session $XDG_SESSION_ID 2>/dev/null || pkill -TERM -u \"$UID\" -x 'niri|Hyprland'")
 	}
@@ -958,7 +958,7 @@ ShellRoot {
 			b=100; for bd in /sys/class/backlight/*; do if [[ -f \"$bd/brightness\" && -f \"$bd/max_brightness\" ]]; then max=$(<\"$bd/max_brightness\"); (( max > 0 )) && b=$(( $(<\"$bd/brightness\") * 100 / max )); break; fi; done
 			fs=0; dpms=0
 			if [[ -n \"$NIRI_SOCKET\" ]]; then
-				ws=$(niri msg -j workspaces 2>/dev/null | awk 'BEGIN{RS=\"}\";ORS=\"\"}/\"idx\":/{match($0,/\"idx\":[0-9]+/);idx=substr($0,RSTART+6,RLENGTH-6);act=($0~/\"is_active\":true/)?\"1\":\"0\";occ=($0~/\"active_window_id\":null/)?\"0\":\"1\";print idx\":\"act\":\"occ\" \"}')
+				ws=$(niri msg -j workspaces 2>/dev/null | jq -r '([.[] | select(.is_focused) | .output][0] // [.[] | select(.is_active) | .output][0] // .[0].output) as $o | [.[] | select(.output == $o)] | sort_by(.idx) | map((.idx|tostring)+\":\"+(if .is_active then \"1\" else \"0\" end)+\":\"+(if .active_window_id != null then \"1\" else \"0\" end)) | join(\" \")' 2>/dev/null)
 				[[ \"$QS_ANIM\" == \"1\" ]] && niri msg focused-window 2>/dev/null | grep -qiE 'fullscreen.*yes|is_fullscreen.*true' && fs=1
 			elif [[ -n \"$HYPRLAND_INSTANCE_SIGNATURE\" ]]; then
 				act=$(hyprctl activeworkspace -j 2>/dev/null | awk -F': ' '/\"id\":/{gsub(/,/,\"\",$2);print $2;exit}')
@@ -2172,13 +2172,13 @@ ShellRoot {
 		onResponseRequiredChanged: { if (responseRequired && root.authBusy) respond(root.pendingPassword) }
 		onCompleted: result => {
 			root.authBusy = false; root.pendingPassword = ""
-			if (result === PamResult.Success) { root.runCmd("rm -f /tmp/qs_lock_active_$UID 2>/dev/null || true"); root.isMonitorDpmsOff = false; root.screenLocked = false; root.isInitialLogin = false; root.authError = false; root.lockPromptActive = false; root.checkFirstRunNiri() }
+			if (result === PamResult.Success) { root.runCmd("rm -f \"${XDG_RUNTIME_DIR:-/run/user/$UID}/qs_lock_active\" 2>/dev/null || true"); root.isMonitorDpmsOff = false; root.screenLocked = false; root.isInitialLogin = false; root.authError = false; root.lockPromptActive = false; root.checkFirstRunNiri() }
 			else { root.authError = true; root.lockPromptActive = true }
 		}
 	}
 	Process {
 		id: switchAuthProc
-		command: ["bash", "-c", "printf '%s\\n' \"$QS_PW\" | su -c true \"$QS_TARGET_USER\" >/dev/null 2>&1"]
+		command: ["bash", "-c", "printf '%s\\n' \"$QS_PW\" | setsid -w su -c true \"$QS_TARGET_USER\" >/dev/null 2>&1"]
 		environment: ({ "QS_PW": root.pendingPassword, "QS_TARGET_USER": root.selectedUser })
 		onExited: (code, status) => { root.authBusy = false; root.pendingPassword = ""; if (code === 0) { root.authError = false; root.cleanExitSession(root.selectedUser) } else { root.authError = true; root.lockPromptActive = true } }
 	}
