@@ -1650,25 +1650,14 @@ ShellRoot {
 							onChipClicked: btn => { if (btn === Qt.RightButton) root.setPanel("system"); else if (root.calSubmenu === "day") root.shiftSelectedDay(1); else root.shiftMonth(1) }
 						}
 					}
-					RowLayout {
+					Item {
 						visible: !centerPill.isLauncherOpen && centerPill.isSysOpen && root.sysSubmenu !== ""
-						anchors { fill: parent; leftMargin: 8; rightMargin: 10 } spacing: 6
-						QsChip { text: "‹"; bgCol: "transparent"; implicitWidth: 24; implicitHeight: 24; fontSize: 16; onChipClicked: root.openSubmenu("") }
-						QsText { Layout.fillWidth: true; font.pixelSize: 13; font.bold: true; text: ({ "net": "Network", "bt": "Bluetooth", "tray": "System Tray Apps", "battery": "Battery Details", "sound": "Audio Output", "mic": "Audio Input", "display": "Display", "rec": "Screen Recorder", "cpu": "System Info", "power": "Power Menu" })[root.sysSubmenu] || "" }
-						Rectangle {
-							visible: (root.sysSubmenu === "net" && root.ethIface !== "") || (root.sysSubmenu === "bt" && root.hasBtAdapter) || root.sysSubmenu === "sound" || root.sysSubmenu === "mic"
-							implicitWidth: 36; implicitHeight: 18; radius: 9
-							property bool isOn: root.sysSubmenu === "net" ? root.ethConnected : (root.sysSubmenu === "bt" ? root.btEnabled : (root.sysSubmenu === "sound" ? !root.outMuted : !root.micMuted))
-							color: isOn ? root.color4 : (hdrSwMouse.containsMouse ? root.withAlpha(root.color4, 0.35) : root.subtleFillHover)
-							border.width: hdrSwMouse.containsMouse ? 1 : 0; border.color: root.color4
-							Behavior on color { ColorAnimation { duration: 90 } }
-							Rectangle { width: 12; height: 12; radius: 6; anchors.verticalCenter: parent.verticalCenter; x: parent.isOn ? 20 : 4; color: parent.isOn ? root.bg : root.fg; Behavior on x { NumberAnimation { duration: 120 } } }
-							MouseArea { id: hdrSwMouse; anchors.fill: parent; hoverEnabled: true; onClicked: { if (root.sysSubmenu === "net") root.toggleEthernet(); else if (root.sysSubmenu === "bt") root.toggleBluetooth(); else root.toggleAudioMute(root.sysSubmenu === "mic") } }
-						}
-						QsChip { visible: root.sysSubmenu === "rec"; implicitHeight: 24; fontSize: 11; solidAccent: true; bgCol: root.isRecording ? root.color1 : root.color4; textCol: root.bg; text: root.isRecording ? "󰓛 Stop" : "󰻂 Start"; onChipClicked: root.toggleRecording() }
-						QsChip { visible: root.sysSubmenu === "power"; implicitHeight: 24; fontSize: 11; solidAccent: true; bgCol: root.color1; textCol: root.bg; text: "󰐥 Poweroff"; onChipClicked: root.execPower("poweroff") }
+						anchors.fill: parent
+						QsChip { anchors { left: parent.left; leftMargin: 8; verticalCenter: parent.verticalCenter } text: "‹"; bgCol: "transparent"; implicitWidth: 24; implicitHeight: 24; fontSize: 16; onChipClicked: root.openSubmenu("") }
+						QsText { anchors.centerIn: parent; font.pixelSize: 13; font.bold: true; text: ({ "net": "Network", "bt": "Bluetooth", "tray": "System Tray Apps", "battery": "Battery Details", "sound": "Audio Output", "mic": "Audio Input", "display": "Display", "rec": "Screen Recorder", "cpu": "System Info", "power": "Power Menu" })[root.sysSubmenu] || "" }
+						QsChip { visible: root.sysSubmenu === "rec"; anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter } implicitHeight: 24; fontSize: 11; solidAccent: true; bgCol: root.isRecording ? root.color1 : root.color4; textCol: root.bg; text: root.isRecording ? "󰓛 Stop" : "󰻂 Start"; onChipClicked: root.toggleRecording() }
+						QsChip { visible: root.sysSubmenu === "power"; anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter } implicitHeight: 24; fontSize: 11; solidAccent: true; bgCol: root.color1; textCol: root.bg; text: "󰐥 Poweroff"; onChipClicked: root.execPower("poweroff") }
 					}
-				}
 
 				// App Launcher View
 				ListView {
@@ -2245,7 +2234,7 @@ ShellRoot {
 													anchors.fill: parent; spacing: 8
 													QsIconBox { boxSize: 32; icon: wirelessCol.isNet ? "󰤨" : ""; active: modelData.connected; hovered: devRowMouse.containsMouse }
 													QsText { text: modelData.ssid; font.bold: modelData.connected || devRowMouse.containsMouse; elide: Text.ElideRight; Layout.fillWidth: true }
-													QsText { text: devCard.isBusy ? "Working..." : (modelData.connected ? "Disconnect" : (wirelessCol.isNet ? (modelData.signal + "%") : (modelData.paired ? "Connect" : "Pair"))); color: devCard.isBusy ? root.color3 : (modelData.connected ? root.color1 : (wirelessCol.isNet ? (devRowMouse.containsMouse ? root.color4 : root.color8) : root.color4)); font.pixelSize: 10; font.bold: !wirelessCol.isNet || modelData.connected || devRowMouse.containsMouse }
+													QsText { visible: devCard.isBusy || wirelessCol.isNet; text: devCard.isBusy ? "Working..." : (modelData.signal + "%"); color: devCard.isBusy ? root.color3 : ((modelData.connected || devRowMouse.containsMouse) ? root.color4 : root.color8); font.pixelSize: 10; font.bold: devCard.isBusy || modelData.connected || devRowMouse.containsMouse }
 												}
 												MouseArea {
 													id: devRowMouse; anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.LeftButton | Qt.RightButton
