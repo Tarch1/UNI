@@ -102,7 +102,7 @@ ShellRoot {
 		property real targetRadius: 20
 		property bool asChild: false
 		z: asChild ? -1 : 0
-		visible: !root.blurActive && target !== null && target.visible && target.width > 0 && target.height > 0
+		visible: root.isHyprland && !root.blurActive && target !== null && target.visible && target.width > 0 && target.height > 0
 		x: asChild ? 0 : (target ? target.x : 0)
 		y: asChild ? 0 : (target ? target.y : 0)
 		width: target ? target.width : 0; height: target ? target.height : 0
@@ -1462,15 +1462,13 @@ ShellRoot {
 	// === DYNAMIC ISLAND TOP BAR ===
 	Variants {
 		model: Quickshell.screens
-		QsLayerWin {
-			id: islandWin; visible: root.barVisible && !root.screenLocked
+		Scope {
+			id: islandWin
+			required property var modelData
+			property int pad: (root.isHyprland && !root.blurActive) ? 10 : 0
+			property int scrW: modelData ? modelData.width : 1920
 			property bool panelExpanded: root.centerMode !== "none" || centerPill.isHoverPreview || leftPill.showMediaCard
 			property bool isFocusTarget: root.activeScreen !== null ? (modelData === root.activeScreen) : (modelData === Quickshell.screens[0])
-			WlrLayershell.layer: !panelExpanded ? WlrLayer.Top : WlrLayer.Overlay; WlrLayershell.namespace: "waybar"
-			WlrLayershell.keyboardFocus: ((root.centerMode === "launcher" || root.hasTextPrompt) && isFocusTarget) ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
-			margins.top: 4; implicitWidth: Math.min(1080, screen.width); implicitHeight: panelExpanded ? 560 : 60
-
-			MouseArea { anchors.fill: parent; enabled: root.centerMode !== "none"; acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton; onClicked: root.setPanel("none") }
 			function grabKeyboardNow() {
 				if (!isFocusTarget) return
 				if (root.centerMode === "launcher" && !launcherSearchInput.activeFocus) launcherSearchInput.forceActiveFocus()
@@ -1499,15 +1497,24 @@ ShellRoot {
 				function onSelectedDateIsoChanged() { eventAddInput.text = "" }
 			}
 
-			// --- Left Pill (Workspaces & Media) ---
-			QsShadow { target: leftPill; targetRadius: leftPill.radius }
-			Rectangle {
-				id: leftPill; anchors { top: parent.top; topMargin: 4; right: centerPill.left; rightMargin: 10 }
-				property bool hasMedia: root.activePlayer !== null
-				property bool showWsStrip: root.wsExpanded || (!hasMedia && leftHover.hovered)
-				property bool showMediaCard: hasMedia && !root.wsExpanded && leftHover.hovered
-				property bool showMediaCompact: hasMedia && !root.wsExpanded && !leftHover.hovered
-				width: showMediaCard ? 330 : (showWsStrip ? (wsRow.implicitWidth + 16) : 40); height: showMediaCard ? 150 : 40; radius: showMediaCard ? 22 : 20
+			// --- Left Pill Window (Workspaces & Media) ---
+			QsLayerWin {
+				id: leftWin; modelData: islandWin.modelData; visible: root.barVisible && !root.screenLocked
+				WlrLayershell.layer: islandWin.panelExpanded ? WlrLayer.Overlay : WlrLayer.Top; WlrLayershell.namespace: "waybar"
+				anchors.right: true
+				margins.top: 8 - islandWin.pad
+				margins.right: Math.max(0, Math.round((islandWin.scrW + centerPill.width) / 2) + 10 - islandWin.pad)
+				implicitWidth: Math.max(40, Math.round(leftPill.width)) + islandWin.pad * 2
+				implicitHeight: Math.max(40, Math.round(leftPill.height)) + islandWin.pad * 2
+
+				QsShadow { target: leftPill; targetRadius: leftPill.radius }
+				Rectangle {
+					id: leftPill; anchors.centerIn: parent
+					property bool hasMedia: root.activePlayer !== null
+					property bool showWsStrip: root.wsExpanded || (!hasMedia && leftHover.hovered)
+					property bool showMediaCard: hasMedia && !root.wsExpanded && leftHover.hovered
+					property bool showMediaCompact: hasMedia && !root.wsExpanded && !leftHover.hovered
+					width: showMediaCard ? 330 : (showWsStrip ? (wsRow.implicitWidth + 16) : 40); height: showMediaCard ? 150 : 40; radius: 20
 				color: root.withAlpha(root.bg, root.panelAlpha); border.width: showMediaCard ? 2 : (showMediaCompact ? 0 : (leftHover.hovered ? 1.5 : 1)); border.color: (showMediaCard || leftHover.hovered) ? root.color4 : root.withAlpha(root.color4, 0.6); clip: true
 				Behavior on width { NumberAnimation { duration: root.animMs; easing.type: root.cfgIslandEasing } }
 				Behavior on height { NumberAnimation { duration: root.animMs; easing.type: root.cfgIslandEasing } }
@@ -1560,11 +1567,20 @@ ShellRoot {
 					QsMediaControls { Layout.alignment: Qt.AlignHCenter }
 				}
 			}
+			}
 
-			// --- Center Pill (Clock, Launcher, Calendar, Overview & Control Center) ---
-			QsShadow { target: centerPill; targetRadius: centerPill.radius }
-			Rectangle {
-				id: centerPill; anchors { top: parent.top; topMargin: 4; horizontalCenter: parent.horizontalCenter }
+			// --- Center Pill Window (Clock, Launcher, Calendar, Overview & Control Center) ---
+			QsLayerWin {
+				id: centerWin; modelData: islandWin.modelData; visible: root.barVisible && !root.screenLocked
+				WlrLayershell.layer: islandWin.panelExpanded ? WlrLayer.Overlay : WlrLayer.Top; WlrLayershell.namespace: "waybar"
+				WlrLayershell.keyboardFocus: ((root.centerMode === "launcher" || root.hasTextPrompt) && islandWin.isFocusTarget) ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+				margins.top: 8 - islandWin.pad
+				implicitWidth: Math.max(40, Math.round(centerPill.width)) + islandWin.pad * 2
+				implicitHeight: Math.max(40, Math.round(centerPill.height)) + islandWin.pad * 2
+
+				QsShadow { target: centerPill; targetRadius: centerPill.radius }
+				Rectangle {
+				id: centerPill; anchors.centerIn: parent
 				property bool hoverPreviewReady: false
 				property bool isHoverPreview: hoverPreviewReady && root.centerMode === "none"
 				property bool isCalOpen: root.centerMode === "calendar"
@@ -2154,7 +2170,7 @@ ShellRoot {
 							QsCard { visible: SystemTray.items.values.length === 0; implicitHeight: 44; radius: 12; QsText { anchors.centerIn: parent; text: "No applications in System Tray"; color: root.color8 } }
 							Repeater {
 								model: root.sysSubmenu === "tray" ? SystemTray.items.values : []
-								QsTile { id: traySubCard; required property var modelData; implicitHeight: 46; radius: 12; iconSource: modelData.icon; title: modelData.title || modelData.tooltipTitle || modelData.id || "Tray App"; rightText: modelData.hasMenu ? "Menu / Open" : "Open"; onTileClicked: btn => root.activateTrayItem(modelData, islandWin, traySubCard, btn) }
+								QsTile { id: traySubCard; required property var modelData; implicitHeight: 46; radius: 12; iconSource: modelData.icon; title: modelData.title || modelData.tooltipTitle || modelData.id || "Tray App"; rightText: modelData.hasMenu ? "Menu / Open" : "Open"; onTileClicked: btn => root.activateTrayItem(modelData, centerWin, traySubCard, btn) }
 							}
 						}
 
@@ -2269,23 +2285,35 @@ ShellRoot {
 				}
 			}
 
-			// --- Right Pill (Audio & Brightness OSD) ---
-			QsShadow { target: rightOsdPill; targetRadius: rightOsdPill.radius }
-			Rectangle {
-				id: rightOsdPill; anchors { top: parent.top; topMargin: 4; left: centerPill.right; leftMargin: 10 } width: 40; height: 40; radius: 20
-				property color osdAccent: root.osdMode === "mic" ? root.color2 : (root.osdMode === "brightness" ? root.color3 : root.color4)
-				property bool isMutedNow: (root.osdMode === "volume" && root.outMuted) || (root.osdMode === "mic" && root.micMuted)
-				color: rightHover.hovered ? osdAccent : root.withAlpha(root.bg, root.panelAlpha)
-				Behavior on color { ColorAnimation { duration: 90 } }
-				property real arcPct: root.osdMode === "brightness" ? (root.brightnessPct / 100.0) : (root.osdMode === "mic" ? (root.micMuted ? 0 : root.micVolPct / 100.0) : (root.outMuted ? 0 : root.outVolPct / 100.0))
-				property string centerIcon: root.osdMode === "brightness" ? "󰃠" : (root.osdMode === "mic" ? (root.micMuted ? (root.isHeadsetMic ? "󰋐" : "󰍭") : (root.isHeadsetMic ? "󰋎" : "󰍬")) : (root.outMuted ? (root.isHeadphones ? "󰟎" : "󰖁") : (root.isHeadphones ? "󰋋" : "󰕾")))
-				HoverHandler { id: rightHover }
-				QsRing { anchors.fill: parent; pct: rightOsdPill.arcPct; strokeCol: rightHover.hovered ? root.bg : rightOsdPill.osdAccent; trackCol: rightHover.hovered ? root.withAlpha(root.bg, 0.25) : root.subtleFillHover }
-				QsText { anchors.centerIn: parent; text: rightOsdPill.centerIcon; color: rightHover.hovered ? root.bg : (rightOsdPill.isMutedNow ? root.color1 : root.fg); font.pixelSize: 15; font.bold: true; Behavior on color { ColorAnimation { duration: 90 } } }
-				MouseArea {
-					anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton
-					onClicked: mouse => { if (mouse.button === Qt.RightButton) root.runCmd("pavucontrol"); else root.toggleAudioMute(root.osdMode === "mic") }
-					onWheel: wheel => { let d = wheel.angleDelta.y > 0 ? 5 : -5; if (root.osdMode === "brightness") root.setBrightness(root.brightnessPct + d, true); else root.setAudioVol(root.osdMode === "mic", (root.osdMode === "mic" ? root.micVolPct : root.outVolPct) + d) }
+			}
+
+			// --- Right Pill Window (Audio & Brightness OSD) ---
+			QsLayerWin {
+				id: rightWin; modelData: islandWin.modelData; visible: root.barVisible && !root.screenLocked
+				WlrLayershell.layer: islandWin.panelExpanded ? WlrLayer.Overlay : WlrLayer.Top; WlrLayershell.namespace: "waybar"
+				anchors.left: true
+				margins.top: 8 - islandWin.pad
+				margins.left: Math.max(0, Math.round((islandWin.scrW + centerPill.width) / 2) + 10 - islandWin.pad)
+				implicitWidth: 40 + islandWin.pad * 2
+				implicitHeight: 40 + islandWin.pad * 2
+
+				QsShadow { target: rightOsdPill; targetRadius: rightOsdPill.radius }
+				Rectangle {
+					id: rightOsdPill; anchors.centerIn: parent; width: 40; height: 40; radius: 20
+					property color osdAccent: root.osdMode === "mic" ? root.color2 : (root.osdMode === "brightness" ? root.color3 : root.color4)
+					property bool isMutedNow: (root.osdMode === "volume" && root.outMuted) || (root.osdMode === "mic" && root.micMuted)
+					color: rightHover.hovered ? osdAccent : root.withAlpha(root.bg, root.panelAlpha)
+					Behavior on color { ColorAnimation { duration: 90 } }
+					property real arcPct: root.osdMode === "brightness" ? (root.brightnessPct / 100.0) : (root.osdMode === "mic" ? (root.micMuted ? 0 : root.micVolPct / 100.0) : (root.outMuted ? 0 : root.outVolPct / 100.0))
+					property string centerIcon: root.osdMode === "brightness" ? "󰃠" : (root.osdMode === "mic" ? (root.micMuted ? (root.isHeadsetMic ? "󰋐" : "󰍭") : (root.isHeadsetMic ? "󰋎" : "󰍬")) : (root.outMuted ? (root.isHeadphones ? "󰟎" : "󰖁") : (root.isHeadphones ? "󰋋" : "󰕾")))
+					HoverHandler { id: rightHover }
+					QsRing { anchors.fill: parent; pct: rightOsdPill.arcPct; strokeCol: rightHover.hovered ? root.bg : rightOsdPill.osdAccent; trackCol: rightHover.hovered ? root.withAlpha(root.bg, 0.25) : root.subtleFillHover }
+					QsText { anchors.centerIn: parent; text: rightOsdPill.centerIcon; color: rightHover.hovered ? root.bg : (rightOsdPill.isMutedNow ? root.color1 : root.fg); font.pixelSize: 15; font.bold: true; Behavior on color { ColorAnimation { duration: 90 } } }
+					MouseArea {
+						anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton
+						onClicked: mouse => { if (mouse.button === Qt.RightButton) root.runCmd("pavucontrol"); else root.toggleAudioMute(root.osdMode === "mic") }
+						onWheel: wheel => { let d = wheel.angleDelta.y > 0 ? 5 : -5; if (root.osdMode === "brightness") root.setBrightness(root.brightnessPct + d, true); else root.setAudioVol(root.osdMode === "mic", (root.osdMode === "mic" ? root.micVolPct : root.outVolPct) + d) }
+					}
 				}
 			}
 		}
@@ -2295,11 +2323,13 @@ ShellRoot {
 	Variants {
 		model: Quickshell.screens
 		QsLayerWin {
+			id: notifWin
+			property int popPad: (root.isHyprland && !root.blurActive) ? 12 : 0
 			visible: root.popupNotifications.length > 0 && root.centerMode === "none" && !root.screenLocked
 			WlrLayershell.layer: WlrLayer.Overlay; WlrLayershell.namespace: "swaync-notification-window"
-			margins.top: 56; implicitWidth: 376; implicitHeight: notifPopupCol.implicitHeight + 24
+			margins.top: 56; implicitWidth: 360 + popPad * 2; implicitHeight: notifPopupCol.implicitHeight + popPad * 2
 			ColumnLayout {
-				id: notifPopupCol; anchors.fill: parent; anchors.margins: 12; spacing: 10
+				id: notifPopupCol; anchors.fill: parent; anchors.margins: notifWin.popPad; spacing: 10
 				Repeater {
 					model: root.popupNotifications
 					Rectangle {
