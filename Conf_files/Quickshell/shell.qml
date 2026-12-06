@@ -29,7 +29,7 @@ ShellRoot {
 	// Wallpaper transition: "swarm" (Silhouette + Swarm patches) | "crossfade" | "zoom" | "none"
 	property string cfgWallpaperTransition: "swarm"
 	property int cfgWallpaperTransitionMs: 2400
-	property real cfgGlassOpacity: 0.76
+	property real cfgGlassOpacity: 0.70
 	property real cfgSolidOpacity: 0.96
 	property bool cfgLockKeepAnimated: true
 	property int cfgLockBlurMax: 48
@@ -96,17 +96,42 @@ ShellRoot {
 		QsText { anchors.centerIn: parent; visible: artRoot.artUrl === ""; text: "󰝚"; color: root.color4; font.pixelSize: artRoot.iconSize }
 	}
 
+	component QsShadow: Item {
+		id: shRoot
+		property Item target: null
+		property real targetRadius: 20
+		visible: !root.blurActive && target !== null && target.visible && target.width > 0 && target.height > 0
+		x: target ? target.x : 0; y: target ? target.y : 0
+		width: target ? target.width : 0; height: target ? target.height : 0
+		Repeater {
+			model: [{ "s": 9, "dy": 5, "a": 0.06 }, { "s": 5, "dy": 3, "a": 0.12 }, { "s": 2, "dy": 2, "a": 0.20 }]
+			Rectangle {
+				required property var modelData
+				x: -modelData.s; y: modelData.dy - modelData.s + 1
+				width: shRoot.width + modelData.s * 2; height: shRoot.height + modelData.s * 2
+				radius: shRoot.targetRadius + modelData.s
+				color: Qt.rgba(0, 0, 0, modelData.a)
+			}
+		}
+	}
+
 	component QsChip: Rectangle {
 		id: chipRoot
 		property string text: ""
 		property color textCol: root.fg
 		property color bgCol: root.subtleFill
+		property bool solidAccent: false
+		property color hoverBgCol: solidAccent ? root.bg : (Qt.colorEqual(textCol, root.fg) ? root.color4 : textCol)
+		property color hoverTextCol: solidAccent ? bgCol : root.bg
 		property int fontSize: 10
 		property bool boldText: true
 		signal chipClicked(int button)
-		implicitWidth: Math.max(24, chipTxt.implicitWidth + 14); implicitHeight: 22; radius: 7; color: bgCol
-		QsText { id: chipTxt; anchors.centerIn: parent; text: chipRoot.text; color: chipRoot.textCol; font.pixelSize: chipRoot.fontSize; font.bold: chipRoot.boldText }
-		MouseArea { anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton; onClicked: mouse => chipRoot.chipClicked(mouse.button) }
+		implicitWidth: Math.max(24, chipTxt.implicitWidth + 14); implicitHeight: 22; radius: 7
+		color: chipMouse.containsMouse ? hoverBgCol : bgCol
+		border.width: (chipMouse.containsMouse && solidAccent) ? 1 : 0; border.color: bgCol
+		Behavior on color { ColorAnimation { duration: 90 } }
+		QsText { id: chipTxt; anchors.centerIn: parent; text: chipRoot.text; color: chipMouse.containsMouse ? chipRoot.hoverTextCol : chipRoot.textCol; font.pixelSize: chipRoot.fontSize; font.bold: chipRoot.boldText; Behavior on color { ColorAnimation { duration: 90 } } }
+		MouseArea { id: chipMouse; anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.LeftButton | Qt.RightButton; onClicked: mouse => chipRoot.chipClicked(mouse.button) }
 	}
 
 	component QsInlineInput: Rectangle {
@@ -117,21 +142,28 @@ ShellRoot {
 		property string confirmIcon: "󰄬"
 		property bool editing: false
 		property bool secret: false
+		property bool hovered: !editing && (inCardMouse.containsMouse || inIconMouse.containsMouse)
 		signal editRequested()
 		signal submitted(string value)
 		signal cancelled()
-		Layout.fillWidth: true; implicitHeight: 44; radius: 14; color: root.color0
-		border.width: editing ? 1 : 0; border.color: root.color4
+		Layout.fillWidth: true; implicitHeight: 44; radius: 14
+		color: hovered ? root.cardHoverBg : root.cardBg
+		border.width: 1; border.color: editing ? root.color4 : (hovered ? root.withAlpha(root.color4, 0.55) : root.cardBorderCol)
+		Behavior on color { ColorAnimation { duration: 90 } }
 		function focusInput() { if (!inField.activeFocus) inField.forceActiveFocus() }
 		function clearText() { inField.text = "" }
 		MouseArea { anchors.fill: parent }
 		RowLayout {
 			anchors { fill: parent; margins: 6 } spacing: 8
 			Rectangle {
-				implicitWidth: 32; implicitHeight: 32; radius: 9; color: inRoot.editing ? root.color4 : root.subtleFill
-				QsText { anchors.centerIn: parent; text: inRoot.editing ? inRoot.confirmIcon : inRoot.icon; color: inRoot.editing ? root.bg : root.color4; font.pixelSize: 15; font.bold: true }
+				property bool iconHov: inIconMouse.containsMouse || inRoot.hovered
+				implicitWidth: 32; implicitHeight: 32; radius: 9
+				color: inRoot.editing ? (inIconMouse.containsMouse ? root.withAlpha(root.color4, 0.20) : root.color4) : (iconHov ? root.color4 : root.subtleFill)
+				border.width: (inRoot.editing && inIconMouse.containsMouse) ? 1 : 0; border.color: root.color4
+				Behavior on color { ColorAnimation { duration: 90 } }
+				QsText { anchors.centerIn: parent; text: inRoot.editing ? inRoot.confirmIcon : inRoot.icon; color: inRoot.editing ? (inIconMouse.containsMouse ? root.color4 : root.bg) : (parent.iconHov ? root.bg : root.color4); font.pixelSize: 15; font.bold: true; Behavior on color { ColorAnimation { duration: 90 } } }
 				MouseArea {
-					anchors.fill: parent
+					id: inIconMouse; anchors.fill: parent; hoverEnabled: true
 					onClicked: {
 						if (inRoot.editing) { let v = inField.text; inField.text = ""; inRoot.submitted(v) }
 						else { inField.text = ""; inRoot.editRequested() }
@@ -141,7 +173,7 @@ ShellRoot {
 			Item {
 				Layout.fillWidth: true; Layout.fillHeight: true
 				QsText { anchors.fill: parent; verticalAlignment: Text.AlignVCenter; visible: !inRoot.editing; text: inRoot.displayText; font.pixelSize: 11; font.bold: true; elide: Text.ElideRight }
-				MouseArea { anchors.fill: parent; visible: !inRoot.editing; onClicked: { inField.text = ""; inRoot.editRequested() } }
+				MouseArea { id: inCardMouse; anchors.fill: parent; visible: !inRoot.editing; hoverEnabled: true; onClicked: { inField.text = ""; inRoot.editRequested() } }
 				QsText { anchors.fill: parent; verticalAlignment: Text.AlignVCenter; visible: inRoot.editing && inField.text === ""; text: inRoot.placeholder; color: root.color8; font.pixelSize: 10; elide: Text.ElideRight }
 				TextInput {
 					id: inField; visible: inRoot.editing; anchors.fill: parent; verticalAlignment: Text.AlignVCenter; clip: true
@@ -167,22 +199,31 @@ ShellRoot {
 		property bool splitIconClick: false
 		property bool rightChip: false
 		property color accentCol: root.color4
+		property color hoverAccentCol: accentCol.a > 0.5 ? accentCol : (Qt.colorEqual(iconFg, root.fg) ? root.color4 : iconFg)
 		property color iconFg: active ? root.bg : root.fg
-		property color subCol: active ? accentCol : root.color8
+		property color subCol: active ? hoverAccentCol : root.color8
 		property color rightCol: root.color4
+		property bool hovered: interactive && (tMouse.containsMouse || tIconMouse.containsMouse)
+		property bool iconHovered: interactive && (splitIconClick ? tIconMouse.containsMouse : tMouse.containsMouse)
+		property bool isSolidActive: active && accentCol.a > 0.5
 		signal tileClicked(int button)
 		signal iconClicked(int button)
 		signal rightClicked(int button)
 		Layout.fillWidth: true; implicitHeight: extra !== "" ? 64 : 52; radius: 14
-		color: highlighted ? root.withAlpha(accentCol, 0.18) : ((interactive && tMouse.containsMouse) ? root.cardHoverCol : root.color0)
-		border.width: highlighted ? 1 : 0; border.color: accentCol
+		color: highlighted ? (hovered ? root.cardActiveHoverBg : root.cardActiveBg) : (hovered ? root.cardHoverBg : root.cardBg)
+		border.width: 1; border.color: highlighted ? hoverAccentCol : (hovered ? root.withAlpha(hoverAccentCol, 0.55) : root.cardBorderCol)
+		Behavior on color { ColorAnimation { duration: 90 } }
 		MouseArea { id: tMouse; anchors.fill: parent; enabled: tileRoot.interactive; hoverEnabled: tileRoot.interactive; acceptedButtons: Qt.LeftButton | Qt.RightButton; onClicked: mouse => tileRoot.tileClicked(mouse.button) }
 		Rectangle {
 			id: tSq; width: 34; height: 34; radius: 10; anchors { left: parent.left; leftMargin: 8; verticalCenter: parent.verticalCenter }
-			color: tileRoot.active ? tileRoot.accentCol : root.subtleFill
+			color: tileRoot.iconHovered
+				? (tileRoot.iconSource !== "" ? root.withAlpha(tileRoot.hoverAccentCol, 0.25) : (tileRoot.isSolidActive ? root.withAlpha(tileRoot.hoverAccentCol, 0.18) : tileRoot.hoverAccentCol))
+				: (tileRoot.active ? tileRoot.accentCol : root.subtleFill)
+			border.width: (tileRoot.iconHovered && (tileRoot.isSolidActive || tileRoot.iconSource !== "")) ? 1 : 0; border.color: tileRoot.hoverAccentCol
+			Behavior on color { ColorAnimation { duration: 90 } }
 			IconImage { anchors.centerIn: parent; visible: tileRoot.iconSource !== ""; implicitSize: 20; source: tileRoot.iconSource }
-			QsText { anchors.centerIn: parent; visible: tileRoot.iconSource === ""; text: tileRoot.icon; color: tileRoot.iconFg; font.pixelSize: 15; font.bold: true }
-			MouseArea { anchors.fill: parent; enabled: tileRoot.interactive && tileRoot.splitIconClick; acceptedButtons: Qt.LeftButton | Qt.RightButton; onClicked: mouse => tileRoot.iconClicked(mouse.button) }
+			QsText { anchors.centerIn: parent; visible: tileRoot.iconSource === ""; text: tileRoot.icon; color: tileRoot.iconHovered ? (tileRoot.isSolidActive ? tileRoot.hoverAccentCol : root.bg) : tileRoot.iconFg; font.pixelSize: 15; font.bold: true; Behavior on color { ColorAnimation { duration: 90 } } }
+			MouseArea { id: tIconMouse; anchors.fill: parent; enabled: tileRoot.interactive && tileRoot.splitIconClick; hoverEnabled: enabled; acceptedButtons: Qt.LeftButton | Qt.RightButton; onClicked: mouse => tileRoot.iconClicked(mouse.button) }
 		}
 		QsChip { id: tRightChip; visible: tileRoot.rightChip && tileRoot.rightText !== ""; anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter } text: tileRoot.rightText; textCol: tileRoot.rightCol; onChipClicked: btn => tileRoot.rightClicked(btn) }
 		QsText { id: tRightTxt; visible: !tileRoot.rightChip && tileRoot.rightText !== ""; anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter } text: tileRoot.rightText; color: tileRoot.rightCol; font.pixelSize: 10; font.bold: true }
@@ -205,25 +246,34 @@ ShellRoot {
 		property color iconBg: root.withAlpha(accentCol, 0.22)
 		property color iconFg: accentCol
 		property bool interactive: false
+		property bool hovered: interactive && (bCardMouse.containsMouse || bIconMouse.containsMouse || bSliderMouse.containsMouse)
+		property bool iconHov: interactive && bIconMouse.containsMouse
+		property bool isSolidIcon: iconBg.a > 0.5
 		signal iconClicked(int button)
 		signal barPressed(int button, real ratio)
 		signal barMoved(real ratio)
 		Layout.fillWidth: true; implicitHeight: 46; radius: 14
-		color: (interactive && bCardMouse.containsMouse && root.sysSubmenu === "") ? root.cardHoverCol : root.color0
+		color: hovered ? root.cardHoverBg : root.cardBg
+		border.width: 1; border.color: hovered ? root.withAlpha(accentCol, 0.55) : root.cardBorderCol
+		Behavior on color { ColorAnimation { duration: 90 } }
 		MouseArea { id: bCardMouse; anchors.fill: parent; enabled: barRoot.interactive; hoverEnabled: barRoot.interactive; acceptedButtons: Qt.LeftButton | Qt.RightButton; onClicked: mouse => barRoot.barPressed(mouse.button, -1) }
 		Rectangle {
-			id: bSq; width: 34; height: 34; radius: 10; anchors { left: parent.left; leftMargin: 7; verticalCenter: parent.verticalCenter } color: barRoot.iconBg
-			QsText { anchors.centerIn: parent; text: barRoot.icon; color: barRoot.iconFg; font.pixelSize: 16 }
-			MouseArea { anchors.fill: parent; enabled: barRoot.interactive; acceptedButtons: Qt.LeftButton | Qt.RightButton; onClicked: mouse => barRoot.iconClicked(mouse.button) }
+			id: bSq; width: 34; height: 34; radius: 10; anchors { left: parent.left; leftMargin: 7; verticalCenter: parent.verticalCenter }
+			color: barRoot.iconHov ? (barRoot.isSolidIcon ? root.withAlpha(barRoot.iconBg, 0.20) : barRoot.iconFg) : barRoot.iconBg
+			border.width: (barRoot.iconHov && barRoot.isSolidIcon) ? 1 : 0; border.color: barRoot.iconBg
+			Behavior on color { ColorAnimation { duration: 90 } }
+			QsText { anchors.centerIn: parent; text: barRoot.icon; color: barRoot.iconHov ? (barRoot.isSolidIcon ? barRoot.iconBg : root.bg) : barRoot.iconFg; font.pixelSize: 16; Behavior on color { ColorAnimation { duration: 90 } } }
+			MouseArea { id: bIconMouse; anchors.fill: parent; enabled: barRoot.interactive; hoverEnabled: enabled; acceptedButtons: Qt.LeftButton | Qt.RightButton; onClicked: mouse => barRoot.iconClicked(mouse.button) }
 		}
 		Rectangle {
 			anchors { left: bSq.right; leftMargin: 7; right: parent.right; rightMargin: 7; verticalCenter: parent.verticalCenter }
-			height: 30; radius: 9; clip: true; color: root.subtleFill
-			Rectangle { width: parent.width * Math.max(0, Math.min(1, barRoot.pct / 100.0)); height: parent.height; radius: 9; color: root.withAlpha(barRoot.accentCol, 0.78) }
+			height: 30; radius: 9; clip: true; color: bSliderMouse.containsMouse ? root.subtleFillHover : root.subtleFill
+			border.width: bSliderMouse.containsMouse ? 1 : 0; border.color: root.withAlpha(barRoot.accentCol, 0.65)
+			Rectangle { width: parent.width * Math.max(0, Math.min(1, barRoot.pct / 100.0)); height: parent.height; radius: 9; color: root.withAlpha(barRoot.accentCol, bSliderMouse.containsMouse ? 0.90 : 0.78) }
 			QsText { anchors { left: parent.left; leftMargin: 10; right: bRightTxt.left; rightMargin: 8; verticalCenter: parent.verticalCenter } text: barRoot.label; elide: Text.ElideRight; style: Text.Outline; styleColor: root.withAlpha(root.bg, 0.7); font.pixelSize: 11; font.bold: true }
 			QsText { id: bRightTxt; anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter } text: barRoot.rightText; style: Text.Outline; styleColor: root.withAlpha(root.bg, 0.7); font.pixelSize: 11; font.bold: true }
 			MouseArea {
-				anchors.fill: parent; enabled: barRoot.interactive; acceptedButtons: Qt.LeftButton | Qt.RightButton
+				id: bSliderMouse; anchors.fill: parent; enabled: barRoot.interactive; hoverEnabled: enabled; acceptedButtons: Qt.LeftButton | Qt.RightButton
 				onPressed: mouse => barRoot.barPressed(mouse.button, mouse.x / width)
 				onPositionChanged: mouse => { if (pressed && (mouse.buttons & Qt.LeftButton)) barRoot.barMoved(mouse.x / width) }
 			}
@@ -240,9 +290,10 @@ ShellRoot {
 				required property string modelData
 				property bool isPlay: modelData === "play"
 				implicitWidth: isPlay ? mcBtns.playSize : mcBtns.btnSize; implicitHeight: implicitWidth; radius: 8
-				color: (isPlay && mcBtns.pillBg) ? root.subtleFillHover : "transparent"
-				QsText { anchors.centerIn: parent; text: modelData === "prev" ? "󰒮" : (modelData === "next" ? "󰒭" : (root.mediaPlaying ? "󰏤" : "󰐊")); color: (!mcBtns.pillBg && parent.isPlay) ? root.color4 : root.fg; font.pixelSize: parent.isPlay ? mcBtns.playIconSize : mcBtns.iconSize }
-				MouseArea { anchors.fill: parent; onClicked: root.mediaAction(modelData) }
+				color: mcBtnMouse.containsMouse ? root.color4 : ((isPlay && mcBtns.pillBg) ? root.subtleFillHover : "transparent")
+				Behavior on color { ColorAnimation { duration: 90 } }
+				QsText { anchors.centerIn: parent; text: modelData === "prev" ? "󰒮" : (modelData === "next" ? "󰒭" : (root.mediaPlaying ? "󰏤" : "󰐊")); color: mcBtnMouse.containsMouse ? root.bg : ((!mcBtns.pillBg && parent.isPlay) ? root.color4 : root.fg); font.pixelSize: parent.isPlay ? mcBtns.playIconSize : mcBtns.iconSize; Behavior on color { ColorAnimation { duration: 90 } } }
+				MouseArea { id: mcBtnMouse; anchors.fill: parent; hoverEnabled: true; onClicked: root.mediaAction(modelData) }
 			}
 		}
 	}
@@ -270,7 +321,7 @@ ShellRoot {
 			for (let i = 0; i < history.length; i++) if (history[i] > mx) mx = history[i]
 			return mx <= 22 ? 25 : (mx <= 48 ? 50 : (mx <= 72 ? 75 : maxBound))
 		}
-		Layout.fillWidth: true; implicitHeight: 102; radius: 14; color: root.color0
+		Layout.fillWidth: true; implicitHeight: 102; radius: 14; color: root.cardBg; border.width: 1; border.color: root.cardBorderCol
 		onHistoryChanged: { if (visible) graphCanvas.requestPaint() }
 		onVisibleChanged: { if (visible) graphCanvas.requestPaint() }
 		ColumnLayout {
@@ -363,6 +414,11 @@ ShellRoot {
 	property color subtleFill: isLightTheme ? Qt.rgba(0, 0, 0, 0.07) : Qt.rgba(1, 1, 1, 0.08)
 	property color subtleFillHover: isLightTheme ? Qt.rgba(0, 0, 0, 0.13) : Qt.rgba(1, 1, 1, 0.14)
 	property color cardHoverCol: isLightTheme ? Qt.darker(color0, 1.06) : Qt.lighter(color0, 1.12)
+	property color cardBg: blurActive ? withAlpha(color0, 0.50) : color0
+	property color cardHoverBg: blurActive ? withAlpha(isLightTheme ? Qt.darker(color0, 1.08) : Qt.lighter(color0, 1.24), 0.72) : cardHoverCol
+	property color cardActiveBg: blurActive ? withAlpha(color4, 0.24) : Qt.tint(color0, withAlpha(color4, 0.20))
+	property color cardActiveHoverBg: blurActive ? withAlpha(color4, 0.34) : Qt.tint(cardHoverCol, withAlpha(color4, 0.26))
+	property color cardBorderCol: blurActive ? withAlpha(fg, isLightTheme ? 0.12 : 0.09) : withAlpha(fg, isLightTheme ? 0.09 : 0.06)
 
 	property bool barVisible: true; property var activeScreen: null
 	property string centerMode: "none"; property string sysSubmenu: ""; property string calSubmenu: ""
@@ -410,7 +466,7 @@ ShellRoot {
 	property bool hasWifiHw: false; property bool wifiEnabled: true; property string netName: "Offline"
 	property var netList: []; property var savedWifiList: []; property string wifiPromptSsid: ""
 	property bool hasBtAdapter: false; property bool btEnabled: false; property string btName: "No Adapter"
-	property var btList: []; property var pairedBtList: []; property bool showSavedList: false; property string expandedDevInfo: ""
+	property var btList: []; property var pairedBtList: []; property bool showSavedList: false; property string expandedDevInfo: ""; property string btBusyMac: ""
 	property var audioSinks: []; property var audioSources: []
 	property var monitorsList: []; property string lastDispRaw: ""; property string expandedResMon: ""
 	property bool wallSurfaceReady: true; property bool wallJustRemapped: false
@@ -701,7 +757,9 @@ ShellRoot {
 		else { if (isMic) micMuted = !micMuted; else outMuted = !outMuted; runCmd("wpctl set-mute @DEFAULT_AUDIO_" + (isMic ? "SOURCE" : "SINK") + "@ toggle") }
 	}
 	function setMonitor(mon, mode, scale) {
+		if (!mon || !mon.name) return
 		runAndPoll(isHyprland ? ("hyprctl keyword monitor " + mon.name + "," + (mode || mon.curMode) + ",auto," + (scale || mon.scale)) : ("niri msg output " + shQuote(mon.name) + (mode ? (" mode " + mode) : (" scale " + scale))))
+		displayPollTimer.restart()
 		scheduleWallRefresh()
 	}
 	function syncLiveMedia() {
@@ -710,10 +768,30 @@ ShellRoot {
 	}
 	function finishWallTransition() { if (!wallTransitionActive && !prevWasLive && prevWallSource === "") return; wallTransitionActive = false; prevWasLive = false; prevWallSource = ""; syncLiveMedia() }
 	function toggleWallpaperMode() { if (wallSwitching) return; wallSwitching = true; wallSwitchTimeout.restart(); runCmd("theming " + (animWallpapers ? "static" : "animated")) }
-	function toggleUiBlur() { if (isVM) return; cfgEnableBlur = !cfgEnableBlur; saveJsonBool("uiBlur", cfgEnableBlur, isHyprland ? ("hyprctl keyword decoration:blur:enabled " + (cfgEnableBlur ? "true" : "false") + " >/dev/null 2>&1; ") : "") }
+	function toggleUiBlur() {
+		if (isVM) return
+		cfgEnableBlur = !cfgEnableBlur
+		let extra = ""
+		if (isHyprland) {
+			extra = "hyprctl keyword decoration:blur:enabled " + (cfgEnableBlur ? "true" : "false") + " >/dev/null 2>&1; "
+		} else {
+			let b = cfgEnableBlur ? "true" : "false"
+			let s = cfgEnableBlur ? "off" : "on"
+			extra = "f=" + shQuote(homeDir + "/.config/niri/config.kdl") + "; [ -f \"$f\" ] && sed -i -E -e 's|blur (true|false) // qs-blur|blur " + b + " // qs-blur|g' -e 's|(on|off) // qs-shadow|" + s + " // qs-shadow|g' \"$f\" 2>/dev/null; "
+		}
+		saveJsonBool("uiBlur", cfgEnableBlur, extra)
+	}
 	function toggleUiAnimations() { cfgEnableAnimations = !cfgEnableAnimations; saveJsonBool("uiAnimations", cfgEnableAnimations, "") }
 	function toggleEthernet() { if (ethIface !== "") runAndPoll("nmcli dev " + (ethConnected ? "disconnect " : "connect ") + ethIface) }
 	function toggleBluetooth() { if (hasBtAdapter) runAndPoll(btEnabled ? "bluetoothctl power off; rfkill block bluetooth" : "rfkill unblock bluetooth; bluetoothctl power on") }
+	function toggleBtDevice(mac, connected, paired) {
+		if (btActionProc.running || !mac) return
+		btBusyMac = mac
+		btActionProc.targetMac = mac
+		btActionProc.doDisconnect = connected
+		btActionProc.isPaired = paired
+		btActionProc.running = true
+	}
 	function togglePrimaryNetwork() { if (ethIface !== "" && (!hasWifiHw || ethConnected)) toggleEthernet(); else if (hasWifiHw) runAndPoll("nmcli radio wifi " + (wifiEnabled ? "off" : "on")) }
 	function applyNightLight() { runCmd("pkill -u \"$UID\" -x wlsunset 2>/dev/null" + (nightLightOn ? ("; wlsunset -t " + nightLightTemp + " -T " + (nightLightTemp + 1) + " &") : "")) }
 	function toggleRecording() {
@@ -792,6 +870,39 @@ ShellRoot {
 	Timer { id: wallSwitchTimeout; interval: 10000; onTriggered: root.wallSwitching = false }
 	Timer { id: brightApplyTimer; interval: 45; repeat: false; onTriggered: { if (root.brightnessPct !== root.lastSentBright) { root.lastSentBright = root.brightnessPct; root.runCmd("brightnessctl s " + root.brightnessPct + "%") } } }
 	Timer { id: nightLightApplyTimer; interval: 80; repeat: false; onTriggered: root.applyNightLight() }
+	Timer { id: displayPollTimer; interval: 350; repeat: false; onTriggered: { if (root.sysSubmenu === "display") subPoll.running = true } }
+	Process {
+		id: btActionProc
+		property string targetMac: ""
+		property bool doDisconnect: false
+		property bool isPaired: false
+		environment: ({ "QS_BT_MAC": targetMac, "QS_BT_DISC": doDisconnect ? "1" : "0", "QS_BT_PAIRED": isPaired ? "1" : "0" })
+		command: ["bash", "-c", "
+			mac=\"$QS_BT_MAC\"
+			[[ -n \"$mac\" ]] || exit 0
+			if [[ \"$QS_BT_DISC\" == \"1\" ]]; then
+				bluetoothctl disconnect \"$mac\" >/dev/null 2>&1
+			else
+				bluetoothctl power on >/dev/null 2>&1
+				if [[ \"$QS_BT_PAIRED\" != \"1\" ]] && ! bluetoothctl info \"$mac\" 2>/dev/null | grep -q 'Paired: yes'; then
+					(
+						printf 'agent NoInputNoOutput\\ndefault-agent\\npair %s\\n' \"$mac\"
+						for _ in 1 2 3 4 5 6 7 8; do
+							sleep 1
+							bluetoothctl info \"$mac\" 2>/dev/null | grep -q 'Paired: yes' && break
+						done
+						printf 'trust %s\\nconnect %s\\n' \"$mac\" \"$mac\"
+						sleep 2
+						printf 'quit\\n'
+					) | bluetoothctl >/dev/null 2>&1
+				else
+					bluetoothctl trust \"$mac\" >/dev/null 2>&1
+					bluetoothctl connect \"$mac\" >/dev/null 2>&1
+				fi
+			fi
+		"]
+		onExited: { root.btBusyMac = ""; deferPollTimer.restart() }
+	}
 	Timer {
 		id: deferPollTimer; interval: 55; repeat: false
 		onTriggered: {
@@ -1047,7 +1158,7 @@ ShellRoot {
 					while read -r _ mac name; do
 						[[ -z \"$mac\" ]] && continue
 						IFS='|' read -r con prd icn bat <<< \"$(bluetoothctl info \"$mac\" 2>/dev/null | awk '/Connected: yes/{c=1} /Paired: yes/{p=1} /Icon:/&&!i{sub(/.*Icon: /,\"\");i=$0} /Battery Percentage:/&&!b{match($0,/\\([0-9]+\\)/);if(RSTART)b=substr($0,RSTART+1,RLENGTH-2)\"%\"} END{printf \"%d|%d|%s|%s\",c+0,p+0,i,b}')\"
-						bts+=\"${con}^${mac}^${name:-$mac}^MAC: $mac • Type: ${icn:-Device}${bat:+ • Bat: $bat};\"
+						bts+=\"${con}^${mac}^${name:-$mac}^MAC: $mac • Type: ${icn:-Device}${bat:+ • Bat: $bat}^${prd};\"
 						[[ \"$prd\" == \"1\" ]] && paired+=\"${mac}^${name:-$mac};\"
 					done < <(bluetoothctl devices 2>/dev/null | awk '/^Device ([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}/{print; if(++n>=12) exit}')
 				fi
@@ -1068,7 +1179,7 @@ ShellRoot {
 				let l = data.trim()
 				if (l.startsWith("NET:")) root.netList = root.parseList(l.substring(4), 5, f => ({ "connected": f[0] === "1", "signal": f[1], "sec": f[2], "ssid": f[3], "id": f[3], "details": f[4] }))
 				else if (l.startsWith("SAVED:")) root.savedWifiList = root.parseList(l.substring(6), 1, f => ({ "id": f[0], "name": f[0] }))
-				else if (l.startsWith("BT:")) root.btList = root.parseList(l.substring(3), 4, f => ({ "connected": f[0] === "1", "id": f[1], "ssid": f[2], "signal": "", "sec": "", "details": f[3] }))
+				else if (l.startsWith("BT:")) root.btList = root.parseList(l.substring(3), 5, f => ({ "connected": f[0] === "1", "id": f[1], "ssid": f[2], "signal": "", "sec": "", "details": f[3], "paired": f[4] === "1" }))
 				else if (l.startsWith("PAIRED:")) root.pairedBtList = root.parseList(l.substring(7), 2, f => ({ "id": f[0], "name": f[1] }))
 				else if (l.startsWith("SINK:")) root.audioSinks = root.parseList(l.substring(5), 3, f => ({ "id": f[0], "name": f[1], "active": f[2] === "1" }))
 				else if (l.startsWith("SRC:")) root.audioSources = root.parseList(l.substring(4), 3, f => ({ "id": f[0], "name": f[1], "active": f[2] === "1" }))
@@ -1366,14 +1477,15 @@ ShellRoot {
 			}
 
 			// --- Left Pill (Workspaces & Media) ---
+			QsShadow { target: leftPill; targetRadius: leftPill.radius }
 			Rectangle {
-				id: leftPill; anchors { top: parent.top; right: centerPill.left; rightMargin: 10 }
+				id: leftPill; anchors { top: parent.top; topMargin: 4; right: centerPill.left; rightMargin: 10 }
 				property bool hasMedia: root.activePlayer !== null
 				property bool showWsStrip: root.wsExpanded || (!hasMedia && leftHover.hovered)
 				property bool showMediaCard: hasMedia && !root.wsExpanded && leftHover.hovered
 				property bool showMediaCompact: hasMedia && !root.wsExpanded && !leftHover.hovered
 				width: showMediaCard ? 330 : (showWsStrip ? (wsRow.implicitWidth + 16) : 40); height: showMediaCard ? 150 : 40; radius: showMediaCard ? 22 : 20
-				color: root.withAlpha(root.bg, root.panelAlpha); border.width: showMediaCard ? 2 : (showMediaCompact ? 0 : 1); border.color: showMediaCard ? root.color4 : root.withAlpha(root.color4, 0.6); clip: true
+				color: root.withAlpha(root.bg, root.panelAlpha); border.width: showMediaCard ? 2 : (showMediaCompact ? 0 : (leftHover.hovered ? 1.5 : 1)); border.color: (showMediaCard || leftHover.hovered) ? root.color4 : root.withAlpha(root.color4, 0.6); clip: true
 				Behavior on width { NumberAnimation { duration: root.animMs; easing.type: root.cfgIslandEasing } }
 				Behavior on height { NumberAnimation { duration: root.animMs; easing.type: root.cfgIslandEasing } }
 				HoverHandler { id: leftHover; onHoveredChanged: root.mediaCardOpen = hovered && leftPill.hasMedia && !root.wsExpanded }
@@ -1390,11 +1502,13 @@ ShellRoot {
 						model: root.workspacesList
 						Rectangle {
 							required property var modelData
+							property color wsAccent: modelData.occupied ? root.color2 : root.color4
 							implicitWidth: 26; implicitHeight: 26; radius: 8
-							color: modelData.active ? root.color4 : (modelData.occupied ? root.withAlpha(root.color2, 0.25) : root.subtleFill)
+							color: modelData.active ? root.color4 : (wsMouse.containsMouse ? wsAccent : (modelData.occupied ? root.withAlpha(root.color2, 0.25) : root.subtleFill))
 							border.width: modelData.occupied && !modelData.active ? 1 : 0; border.color: root.color2
-							QsText { anchors.centerIn: parent; text: modelData.idx.toString(); color: modelData.active ? root.bg : (modelData.occupied ? root.color2 : root.color8); font.bold: true }
-							MouseArea { anchors.fill: parent; onClicked: root.focusWorkspace(modelData.idx) }
+							Behavior on color { ColorAnimation { duration: 90 } }
+							QsText { anchors.centerIn: parent; text: modelData.idx.toString(); color: (modelData.active || wsMouse.containsMouse) ? root.bg : (modelData.occupied ? root.color2 : root.color8); font.bold: true; Behavior on color { ColorAnimation { duration: 90 } } }
+							MouseArea { id: wsMouse; anchors.fill: parent; hoverEnabled: true; onClicked: root.focusWorkspace(modelData.idx) }
 						}
 					}
 				}
@@ -1425,8 +1539,9 @@ ShellRoot {
 			}
 
 			// --- Center Pill (Clock, Launcher, Calendar, Overview & Control Center) ---
+			QsShadow { target: centerPill; targetRadius: centerPill.radius }
 			Rectangle {
-				id: centerPill; anchors { top: parent.top; horizontalCenter: parent.horizontalCenter }
+				id: centerPill; anchors { top: parent.top; topMargin: 4; horizontalCenter: parent.horizontalCenter }
 				property bool hoverPreviewReady: false
 				property bool isHoverPreview: hoverPreviewReady && root.centerMode === "none"
 				property bool isCalOpen: root.centerMode === "calendar"
@@ -1436,8 +1551,8 @@ ShellRoot {
 				width: (isHoverPreview || isCalOpen || isSysOpen || isLauncherOpen || isOverviewOpen) ? 380 : (compactClockRow.implicitWidth + 28)
 				height: (isLauncherOpen || isOverviewOpen) ? 392 : (isSysOpen ? (sysContainer.implicitHeight + 52) : (isCalOpen ? (calCardCol.implicitHeight + 52) : (isHoverPreview ? (calPreviewBox.implicitHeight + 52) : 40)))
 				radius: 20; color: root.withAlpha(root.bg, root.panelAlpha); clip: true
-				border.width: (isCalOpen || isSysOpen || isLauncherOpen || isOverviewOpen) ? 2 : (isHoverPreview ? 0 : 1)
-				border.color: (isCalOpen || isSysOpen || isLauncherOpen || isOverviewOpen) ? root.color4 : root.withAlpha(root.color4, 0.6)
+				border.width: (isCalOpen || isSysOpen || isLauncherOpen || isOverviewOpen) ? 2 : (isHoverPreview || centerHover.hovered ? 1.5 : 1)
+				border.color: (isCalOpen || isSysOpen || isLauncherOpen || isOverviewOpen || isHoverPreview || centerHover.hovered) ? root.color4 : root.withAlpha(root.color4, 0.6)
 				Behavior on width { NumberAnimation { duration: root.animMs; easing.type: root.cfgIslandEasing } }
 				Behavior on height { NumberAnimation { duration: root.animMs; easing.type: root.cfgIslandEasing } }
 				HoverHandler {
@@ -1470,9 +1585,11 @@ ShellRoot {
 							Keys.onReturnPressed: { if (root.filteredApps.length > 0) root.launchApp(root.filteredApps[root.selectedAppIndex]) }
 						}
 					}
-					Rectangle { visible: centerPill.isLauncherOpen; anchors { bottom: parent.bottom; left: parent.left; right: parent.right; leftMargin: 12; rightMargin: 12 } height: 1; color: root.subtleFill }
-					Item {
-						anchors.fill: parent; visible: !centerPill.isLauncherOpen && !centerPill.isCalOpen && !centerPill.isHoverPreview && (!centerPill.isSysOpen || root.sysSubmenu === "")
+					Rectangle {
+						anchors { fill: parent; margins: 4 } radius: 14
+						visible: !centerPill.isLauncherOpen && !centerPill.isCalOpen && !centerPill.isHoverPreview && (!centerPill.isSysOpen || root.sysSubmenu === "")
+						color: compactClockMouse.containsMouse ? root.subtleFillHover : "transparent"
+						Behavior on color { ColorAnimation { duration: 90 } }
 						RowLayout {
 							id: compactClockRow; anchors.centerIn: parent; spacing: 8
 							Rectangle { visible: notifServer.trackedNotifications.values.length > 0; implicitWidth: 7; implicitHeight: 7; radius: 4; color: root.color2 }
@@ -1481,18 +1598,20 @@ ShellRoot {
 							QsText { text: root.weatherShort; font.pixelSize: 13; font.bold: true }
 						}
 						MouseArea {
-							anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+							id: compactClockMouse; anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
 							onClicked: mouse => { if (mouse.button === Qt.LeftButton) root.setPanel("calendar", true); else if (mouse.button === Qt.RightButton) root.setPanel("system", true); else if (mouse.button === Qt.MiddleButton) root.setPanel("launcher", true) }
 						}
 					}
 					RowLayout {
 						visible: centerPill.isCalOpen || centerPill.isHoverPreview; anchors { fill: parent; leftMargin: 8; rightMargin: 8 } spacing: 4
 						QsChip {
-							visible: centerPill.isCalOpen; text: "‹"; bgCol: "transparent"; implicitWidth: 18; implicitHeight: 24; fontSize: 16
+							visible: centerPill.isCalOpen; text: "‹"; bgCol: "transparent"; implicitWidth: 24; implicitHeight: 24; fontSize: 16
 							onChipClicked: btn => { if (btn === Qt.RightButton) root.setPanel("system"); else if (root.calSubmenu === "day") root.shiftSelectedDay(-1); else root.shiftMonth(-1) }
 						}
-						Item {
-							Layout.fillWidth: true; Layout.fillHeight: true
+						Rectangle {
+							Layout.fillWidth: true; Layout.fillHeight: true; Layout.topMargin: 4; Layout.bottomMargin: 4; radius: 12
+							color: calHdrMouse.containsMouse ? root.subtleFillHover : "transparent"
+							Behavior on color { ColorAnimation { duration: 90 } }
 							RowLayout {
 								anchors.centerIn: parent; spacing: 8
 								Rectangle { visible: notifServer.trackedNotifications.values.length > 0; implicitWidth: 7; implicitHeight: 7; radius: 4; color: root.color2 }
@@ -1507,7 +1626,7 @@ ShellRoot {
 								}
 							}
 							MouseArea {
-								anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+								id: calHdrMouse; anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
 								onClicked: mouse => {
 									if (mouse.button === Qt.RightButton) root.setPanel("system")
 									else if (mouse.button === Qt.MiddleButton) root.setPanel("launcher", true)
@@ -1518,27 +1637,28 @@ ShellRoot {
 							}
 						}
 						QsChip {
-							visible: centerPill.isCalOpen; text: "›"; bgCol: "transparent"; implicitWidth: 18; implicitHeight: 24; fontSize: 16
+							visible: centerPill.isCalOpen; text: "›"; bgCol: "transparent"; implicitWidth: 24; implicitHeight: 24; fontSize: 16
 							onChipClicked: btn => { if (btn === Qt.RightButton) root.setPanel("system"); else if (root.calSubmenu === "day") root.shiftSelectedDay(1); else root.shiftMonth(1) }
 						}
 					}
 					RowLayout {
 						visible: !centerPill.isLauncherOpen && centerPill.isSysOpen && root.sysSubmenu !== ""
 						anchors { fill: parent; leftMargin: 8; rightMargin: 10 } spacing: 6
-						QsChip { text: "‹"; bgCol: "transparent"; implicitWidth: 18; implicitHeight: 24; fontSize: 16; onChipClicked: root.openSubmenu("") }
+						QsChip { text: "‹"; bgCol: "transparent"; implicitWidth: 24; implicitHeight: 24; fontSize: 16; onChipClicked: root.openSubmenu("") }
 						QsText { Layout.fillWidth: true; font.pixelSize: 13; font.bold: true; text: ({ "net": "Network", "bt": "Bluetooth", "tray": "System Tray Apps", "battery": "Battery Details", "sound": "Audio Output", "mic": "Audio Input", "display": "Display", "rec": "Screen Recorder", "cpu": "System Info", "power": "Power Menu" })[root.sysSubmenu] || "" }
 						Rectangle {
 							visible: (root.sysSubmenu === "net" && root.ethIface !== "") || (root.sysSubmenu === "bt" && root.hasBtAdapter) || root.sysSubmenu === "sound" || root.sysSubmenu === "mic"
 							implicitWidth: 36; implicitHeight: 18; radius: 9
 							property bool isOn: root.sysSubmenu === "net" ? root.ethConnected : (root.sysSubmenu === "bt" ? root.btEnabled : (root.sysSubmenu === "sound" ? !root.outMuted : !root.micMuted))
-							color: isOn ? root.color4 : root.subtleFillHover
+							color: isOn ? root.color4 : (hdrSwMouse.containsMouse ? root.withAlpha(root.color4, 0.35) : root.subtleFillHover)
+							border.width: hdrSwMouse.containsMouse ? 1 : 0; border.color: root.color4
+							Behavior on color { ColorAnimation { duration: 90 } }
 							Rectangle { width: 12; height: 12; radius: 6; anchors.verticalCenter: parent.verticalCenter; x: parent.isOn ? 20 : 4; color: parent.isOn ? root.bg : root.fg; Behavior on x { NumberAnimation { duration: 120 } } }
-							MouseArea { anchors.fill: parent; onClicked: { if (root.sysSubmenu === "net") root.toggleEthernet(); else if (root.sysSubmenu === "bt") root.toggleBluetooth(); else root.toggleAudioMute(root.sysSubmenu === "mic") } }
+							MouseArea { id: hdrSwMouse; anchors.fill: parent; hoverEnabled: true; onClicked: { if (root.sysSubmenu === "net") root.toggleEthernet(); else if (root.sysSubmenu === "bt") root.toggleBluetooth(); else root.toggleAudioMute(root.sysSubmenu === "mic") } }
 						}
-						QsChip { visible: root.sysSubmenu === "rec"; implicitHeight: 24; fontSize: 11; bgCol: root.isRecording ? root.color1 : root.color4; textCol: root.bg; text: root.isRecording ? "󰓛 Stop" : "󰻂 Start"; onChipClicked: root.toggleRecording() }
-						QsChip { visible: root.sysSubmenu === "power"; implicitHeight: 24; fontSize: 11; bgCol: root.color1; textCol: root.bg; text: "󰐥 Poweroff"; onChipClicked: root.execPower("poweroff") }
+						QsChip { visible: root.sysSubmenu === "rec"; implicitHeight: 24; fontSize: 11; solidAccent: true; bgCol: root.isRecording ? root.color1 : root.color4; textCol: root.bg; text: root.isRecording ? "󰓛 Stop" : "󰻂 Start"; onChipClicked: root.toggleRecording() }
+						QsChip { visible: root.sysSubmenu === "power"; implicitHeight: 24; fontSize: 11; solidAccent: true; bgCol: root.color1; textCol: root.bg; text: "󰐥 Poweroff"; onChipClicked: root.execPower("poweroff") }
 					}
-				}
 
 				// App Launcher View
 				ListView {
@@ -1569,10 +1689,13 @@ ShellRoot {
 					id: calCardCol; visible: centerPill.isHoverPreview || centerPill.isCalOpen
 					anchors { top: topPillBar.bottom; left: parent.left; right: parent.right; leftMargin: 10; rightMargin: 10; topMargin: 2 } spacing: 8
 
-					Item {
-						id: calPreviewBox; visible: root.calSubmenu === ""; Layout.fillWidth: true; implicitHeight: calInnerCol.implicitHeight
+					Rectangle {
+						id: calPreviewBox; visible: root.calSubmenu === ""; Layout.fillWidth: true; implicitHeight: calInnerCol.implicitHeight + 8; radius: 14
+						color: (centerPill.isHoverPreview && calPrevMouse.containsMouse) ? root.cardHoverBg : root.cardBg
+						border.width: 1; border.color: (centerPill.isHoverPreview && calPrevMouse.containsMouse) ? root.withAlpha(root.color4, 0.55) : root.cardBorderCol
+						Behavior on color { ColorAnimation { duration: 90 } }
 						ColumnLayout {
-							id: calInnerCol; anchors { left: parent.left; right: parent.right } spacing: 6
+							id: calInnerCol; anchors { left: parent.left; right: parent.right; top: parent.top; margins: 4 } spacing: 6
 							GridLayout {
 								Layout.fillWidth: true; columns: 7; rowSpacing: 4; columnSpacing: 4
 								Repeater { model: ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]; QsText { required property string modelData; Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; text: modelData; color: root.color8; font.pixelSize: 11; font.bold: true } }
@@ -1581,12 +1704,13 @@ ShellRoot {
 									Rectangle {
 										id: dayCell; required property var modelData
 										property bool hasEv: modelData.iso !== "" && root.calEvents[modelData.iso] !== undefined && root.calEvents[modelData.iso].length > 0
+										property bool isHov: modelData.day !== "" && dayMouse.containsMouse
 										Layout.fillWidth: true; implicitHeight: 28; radius: 7
-										color: modelData.today ? root.color4 : "transparent"
-										border.width: (modelData.day !== "" && dayMouse.containsMouse && !modelData.today) ? 1.5 : 0
-										border.color: root.color4
-										QsText { anchors { centerIn: parent; verticalCenterOffset: dayCell.hasEv ? -2 : 0 } text: modelData.day; color: modelData.today ? root.bg : root.fg; font.bold: modelData.today }
-										Rectangle { visible: dayCell.hasEv; width: 4; height: 4; radius: 2; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 3 } color: modelData.today ? root.bg : root.color5 }
+										color: modelData.today ? (isHov ? root.withAlpha(root.color4, 0.22) : root.color4) : (isHov ? root.color4 : "transparent")
+										border.width: (modelData.today && isHov) ? 1.5 : 0; border.color: root.color4
+										Behavior on color { ColorAnimation { duration: 90 } }
+										QsText { anchors { centerIn: parent; verticalCenterOffset: dayCell.hasEv ? -2 : 0 } text: modelData.day; color: modelData.today ? (dayCell.isHov ? root.color4 : root.bg) : (dayCell.isHov ? root.bg : root.fg); font.bold: modelData.today || dayCell.isHov; Behavior on color { ColorAnimation { duration: 90 } } }
+										Rectangle { visible: dayCell.hasEv; width: 4; height: 4; radius: 2; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 3 } color: (modelData.today && !dayCell.isHov) || (!modelData.today && dayCell.isHov) ? root.bg : root.color5 }
 										MouseArea {
 											id: dayMouse; anchors.fill: parent; enabled: centerPill.isCalOpen && modelData.day !== ""; hoverEnabled: enabled; acceptedButtons: Qt.LeftButton | Qt.RightButton
 											onContainsMouseChanged: { if (containsMouse) root.hoveredDateIso = modelData.iso; else if (root.hoveredDateIso === modelData.iso) root.hoveredDateIso = "" }
@@ -1596,7 +1720,7 @@ ShellRoot {
 								}
 							}
 						}
-						MouseArea { anchors.fill: parent; visible: centerPill.isHoverPreview; acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton; onClicked: mouse => { if (mouse.button === Qt.LeftButton) root.setPanel("calendar"); else if (mouse.button === Qt.RightButton) root.setPanel("system"); else if (mouse.button === Qt.MiddleButton) root.setPanel("launcher", true) } }
+						MouseArea { id: calPrevMouse; anchors.fill: parent; visible: centerPill.isHoverPreview; hoverEnabled: true; acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton; onClicked: mouse => { if (mouse.button === Qt.LeftButton) root.setPanel("calendar"); else if (mouse.button === Qt.RightButton) root.setPanel("system"); else if (mouse.button === Qt.MiddleButton) root.setPanel("launcher", true) } }
 					}
 
 					ColumnLayout {
@@ -1610,7 +1734,7 @@ ShellRoot {
 						ListView {
 							Layout.fillWidth: true; implicitHeight: Math.min(170, Math.max(54, contentHeight)); clip: true; spacing: 6; model: notifServer.trackedNotifications
 							delegate: Rectangle {
-								required property var modelData; width: ListView.view.width; height: 54; radius: 12; color: root.color0
+								required property var modelData; width: ListView.view.width; height: 54; radius: 12; color: root.cardBg; border.width: 1; border.color: root.cardBorderCol
 								RowLayout {
 									anchors.fill: parent; anchors.margins: 8
 									ColumnLayout {
@@ -1618,7 +1742,7 @@ ShellRoot {
 										QsText { text: modelData.summary || "Notification"; color: root.color4; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
 										QsText { text: modelData.body || ""; font.pixelSize: 11; elide: Text.ElideRight; Layout.fillWidth: true }
 									}
-									QsChip { text: "✕"; implicitWidth: 22; implicitHeight: 22; fontSize: 11; boldText: false; onChipClicked: modelData.dismiss() }
+									QsChip { text: "✕"; implicitWidth: 22; implicitHeight: 22; fontSize: 11; boldText: false; textCol: root.color1; onChipClicked: modelData.dismiss() }
 								}
 							}
 						}
@@ -1635,8 +1759,10 @@ ShellRoot {
 
 						// 1. Appointments Box
 						Rectangle {
-							Layout.fillWidth: true; implicitHeight: evInnerCol.implicitHeight + 14; radius: 14; color: root.color0
-							border.width: root.eventInputActive ? 1 : 0; border.color: root.color4
+							Layout.fillWidth: true; implicitHeight: evInnerCol.implicitHeight + 14; radius: 14
+							color: (!root.eventInputActive && evAddMouse.containsMouse) ? root.cardHoverBg : root.cardBg
+							border.width: 1; border.color: root.eventInputActive ? root.color4 : ((!root.eventInputActive && evAddMouse.containsMouse) ? root.withAlpha(root.color4, 0.55) : root.cardBorderCol)
+							Behavior on color { ColorAnimation { duration: 90 } }
 							MouseArea { anchors.fill: parent }
 							ColumnLayout {
 								id: evInnerCol; anchors { top: parent.top; left: parent.left; right: parent.right; margins: 7 } spacing: 5
@@ -1649,7 +1775,7 @@ ShellRoot {
 											anchors { fill: parent; leftMargin: 8; rightMargin: 4 } spacing: 6
 											Rectangle { implicitWidth: 5; implicitHeight: 5; radius: 3; color: root.color5 }
 											QsText { text: modelData; font.pixelSize: 11; elide: Text.ElideRight; Layout.fillWidth: true }
-											QsChip { text: "✕"; implicitWidth: 18; implicitHeight: 18; fontSize: 9; boldText: false; bgCol: "transparent"; textCol: root.color8; onChipClicked: root.removeCalEvent(root.selectedDateIso, index) }
+											QsChip { text: "✕"; implicitWidth: 18; implicitHeight: 18; fontSize: 9; boldText: false; bgCol: "transparent"; textCol: root.color1; onChipClicked: root.removeCalEvent(root.selectedDateIso, index) }
 										}
 									}
 								}
@@ -1664,9 +1790,9 @@ ShellRoot {
 											Keys.onEscapePressed: { text = ""; root.eventInputActive = false }
 											onAccepted: { root.addCalEvent(root.selectedDateIso, text); text = ""; root.eventInputActive = false }
 										}
-										MouseArea { anchors.fill: parent; visible: !root.eventInputActive; onClicked: { root.weatherLocPrompt = false; root.eventInputActive = true } }
+										MouseArea { id: evAddMouse; anchors.fill: parent; visible: !root.eventInputActive; hoverEnabled: true; onClicked: { root.weatherLocPrompt = false; root.eventInputActive = true } }
 									}
-									QsChip { text: "+"; implicitWidth: 22; implicitHeight: 22; fontSize: 13; bgCol: eventAddInput.text.trim() !== "" ? root.color4 : root.subtleFill; textCol: eventAddInput.text.trim() !== "" ? root.bg : root.fg; onChipClicked: { if (eventAddInput.text.trim() !== "") { root.addCalEvent(root.selectedDateIso, eventAddInput.text); eventAddInput.text = ""; root.eventInputActive = false } else { root.weatherLocPrompt = false; root.eventInputActive = true } } }
+									QsChip { text: "+"; implicitWidth: 22; implicitHeight: 22; fontSize: 13; solidAccent: eventAddInput.text.trim() !== ""; bgCol: eventAddInput.text.trim() !== "" ? root.color4 : root.subtleFill; textCol: eventAddInput.text.trim() !== "" ? root.bg : root.color4; onChipClicked: { if (eventAddInput.text.trim() !== "") { root.addCalEvent(root.selectedDateIso, eventAddInput.text); eventAddInput.text = ""; root.eventInputActive = false } else { root.weatherLocPrompt = false; root.eventInputActive = true } } }
 								}
 							}
 						}
@@ -1683,15 +1809,17 @@ ShellRoot {
 
 						// 3. General Weather Info Card
 						Rectangle {
-							Layout.fillWidth: true; implicitHeight: wInfoCol.implicitHeight + 16; radius: 14; color: root.color0
+							Layout.fillWidth: true; implicitHeight: wInfoCol.implicitHeight + 16; radius: 14; color: root.cardBg; border.width: 1; border.color: root.cardBorderCol
 							ColumnLayout {
 								id: wInfoCol; anchors { top: parent.top; left: parent.left; right: parent.right; margins: 8 } spacing: 8
 								RowLayout {
 									Layout.fillWidth: true; spacing: 10
 									Rectangle {
-										implicitWidth: 38; implicitHeight: 38; radius: 10; color: root.withAlpha(root.color4, 0.2)
-										QsText { anchors.centerIn: parent; text: daySubCol.dayData ? (daySubCol.isToday ? root.weatherCurrent.icon : daySubCol.dayData.icon) : "󰖕"; color: root.color4; font.pixelSize: 19 }
-										MouseArea { anchors.fill: parent; onClicked: { root.weatherLoading = true; root.fetchWeather("") } }
+										implicitWidth: 38; implicitHeight: 38; radius: 10
+										color: wRefMouse.containsMouse ? root.color4 : root.withAlpha(root.color4, 0.2)
+										Behavior on color { ColorAnimation { duration: 90 } }
+										QsText { anchors.centerIn: parent; text: daySubCol.dayData ? (daySubCol.isToday ? root.weatherCurrent.icon : daySubCol.dayData.icon) : "󰖕"; color: wRefMouse.containsMouse ? root.bg : root.color4; font.pixelSize: 19; Behavior on color { ColorAnimation { duration: 90 } } }
+										MouseArea { id: wRefMouse; anchors.fill: parent; hoverEnabled: true; onClicked: { root.weatherLoading = true; root.fetchWeather("") } }
 									}
 									ColumnLayout {
 										Layout.fillWidth: true; spacing: 1
@@ -1739,20 +1867,21 @@ ShellRoot {
 
 						// 4. Weekly Forecast Card (days after selected day)
 						Rectangle {
-							visible: daySubCol.nextDays.length > 0; Layout.fillWidth: true; implicitHeight: 86; radius: 14; color: root.color0
+							visible: daySubCol.nextDays.length > 0; Layout.fillWidth: true; implicitHeight: 86; radius: 14; color: root.cardBg; border.width: 1; border.color: root.cardBorderCol
 							RowLayout {
 								anchors { fill: parent; margins: 6 } spacing: 4
 								Repeater {
 									model: daySubCol.nextDays
 									Rectangle {
 										required property var modelData; Layout.fillWidth: true; Layout.fillHeight: true; radius: 10
-										color: fDayMouse.containsMouse ? root.subtleFillHover : root.subtleFill
+										color: fDayMouse.containsMouse ? root.color4 : root.subtleFill
+										Behavior on color { ColorAnimation { duration: 90 } }
 										ColumnLayout {
 											anchors.centerIn: parent; spacing: 2
-											QsText { Layout.alignment: Qt.AlignHCenter; text: modelData.label; color: root.color8; font.pixelSize: 9; font.bold: true }
-											QsText { Layout.alignment: Qt.AlignHCenter; text: modelData.icon; color: root.color4; font.pixelSize: 16 }
-											QsText { Layout.alignment: Qt.AlignHCenter; text: modelData.max; font.pixelSize: 10; font.bold: true }
-											QsText { Layout.alignment: Qt.AlignHCenter; text: modelData.min; color: root.color8; font.pixelSize: 9 }
+											QsText { Layout.alignment: Qt.AlignHCenter; text: modelData.label; color: fDayMouse.containsMouse ? root.bg : root.color8; font.pixelSize: 9; font.bold: true }
+											QsText { Layout.alignment: Qt.AlignHCenter; text: modelData.icon; color: fDayMouse.containsMouse ? root.bg : root.color4; font.pixelSize: 16 }
+											QsText { Layout.alignment: Qt.AlignHCenter; text: modelData.max; color: fDayMouse.containsMouse ? root.bg : root.fg; font.pixelSize: 10; font.bold: true }
+											QsText { Layout.alignment: Qt.AlignHCenter; text: modelData.min; color: fDayMouse.containsMouse ? root.withAlpha(root.bg, 0.8) : root.color8; font.pixelSize: 9 }
 										}
 										MouseArea {
 											id: fDayMouse; anchors.fill: parent; hoverEnabled: true
@@ -1763,7 +1892,6 @@ ShellRoot {
 							}
 						}
 					}
-				}
 
 				// Workspace Windows Overview View
 				ColumnLayout {
@@ -1826,31 +1954,44 @@ ShellRoot {
 						RowLayout {
 							visible: root.sysSubmenu === ""; Layout.fillWidth: true; spacing: 8
 							Rectangle {
-								Layout.fillWidth: true; implicitHeight: 48; radius: 14; color: recCardMouse.containsMouse ? root.cardHoverCol : root.color0
+								property bool cardHov: recCardMouse.containsMouse || recBtnMouse.containsMouse || shotMouse.containsMouse
+								Layout.fillWidth: true; implicitHeight: 48; radius: 14
+								color: cardHov ? root.cardHoverBg : root.cardBg
+								border.width: 1; border.color: cardHov ? root.withAlpha(root.color4, 0.55) : root.cardBorderCol
+								Behavior on color { ColorAnimation { duration: 90 } }
 								MouseArea { id: recCardMouse; anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.LeftButton | Qt.RightButton; onClicked: root.openSubmenu("rec") }
 								RowLayout {
 									anchors.fill: parent; anchors.margins: 7; spacing: 7
 									Rectangle {
-										Layout.fillWidth: true; implicitHeight: 34; radius: 10; color: root.isRecording ? root.color1 : root.subtleFill
-										RowLayout { anchors.centerIn: parent; spacing: 6; QsText { text: root.isRecording ? "󰓛" : "󰻂"; color: root.isRecording ? root.bg : root.color1; font.pixelSize: 15 } QsText { text: root.isRecording ? ("Stop • " + root.formatSec(root.recSeconds)) : "Record Screen"; color: root.isRecording ? root.bg : root.fg; font.pixelSize: 11; font.bold: true } }
-										MouseArea { anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton; onClicked: mouse => { if (mouse.button === Qt.RightButton) root.openSubmenu("rec"); else root.toggleRecording() } }
+										Layout.fillWidth: true; implicitHeight: 34; radius: 10
+										color: root.isRecording ? (recBtnMouse.containsMouse ? root.withAlpha(root.color1, 0.20) : root.color1) : (recBtnMouse.containsMouse ? root.color1 : root.subtleFill)
+										border.width: (root.isRecording && recBtnMouse.containsMouse) ? 1 : 0; border.color: root.color1
+										Behavior on color { ColorAnimation { duration: 90 } }
+										RowLayout { anchors.centerIn: parent; spacing: 6; QsText { text: root.isRecording ? "󰓛" : "󰻂"; color: root.isRecording ? (recBtnMouse.containsMouse ? root.color1 : root.bg) : (recBtnMouse.containsMouse ? root.bg : root.color1); font.pixelSize: 15 } QsText { text: root.isRecording ? ("Stop • " + root.formatSec(root.recSeconds)) : "Record Screen"; color: root.isRecording ? (recBtnMouse.containsMouse ? root.color1 : root.bg) : (recBtnMouse.containsMouse ? root.bg : root.fg); font.pixelSize: 11; font.bold: true } }
+										MouseArea { id: recBtnMouse; anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.LeftButton | Qt.RightButton; onClicked: mouse => { if (mouse.button === Qt.RightButton) root.openSubmenu("rec"); else root.toggleRecording() } }
 									}
 									Rectangle {
 										implicitWidth: 34; implicitHeight: 34; radius: 10; color: shotMouse.containsMouse ? root.color4 : root.subtleFill
-										QsText { anchors.centerIn: parent; text: "󰄄"; color: shotMouse.containsMouse ? root.bg : root.fg; font.pixelSize: 15 }
+										Behavior on color { ColorAnimation { duration: 90 } }
+										QsText { anchors.centerIn: parent; text: "󰄄"; color: shotMouse.containsMouse ? root.bg : root.color4; font.pixelSize: 15; Behavior on color { ColorAnimation { duration: 90 } } }
 										MouseArea { id: shotMouse; anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.LeftButton | Qt.RightButton; onClicked: mouse => { if (mouse.button === Qt.RightButton) root.openSubmenu("rec"); else { root.setPanel("none"); root.runCmd("sleep 0.2; grim -g \"$(slurp)\" - | swappy -f -") } } }
 									}
 								}
 							}
 							Rectangle {
-								implicitWidth: 89; implicitHeight: 48; radius: 14; color: root.color0
+								implicitWidth: 89; implicitHeight: 48; radius: 14
+								color: sysPwrWrapHover.hovered ? root.cardHoverBg : root.cardBg
+								border.width: 1; border.color: sysPwrWrapHover.hovered ? root.withAlpha(root.color4, 0.55) : root.cardBorderCol
+								Behavior on color { ColorAnimation { duration: 90 } }
+								HoverHandler { id: sysPwrWrapHover }
 								RowLayout {
 									anchors.fill: parent; anchors.margins: 7; spacing: 7
 									Repeater {
 										model: [{ "icon": "󰻠", "col": root.color4, "act": "cpu" }, { "icon": "󰐥", "col": root.color1, "act": "power" }]
 										Rectangle {
 											required property var modelData; implicitWidth: 34; implicitHeight: 34; radius: 10; color: sysPwrMouse.containsMouse ? modelData.col : root.subtleFill
-											QsText { anchors.centerIn: parent; text: modelData.icon; color: sysPwrMouse.containsMouse ? root.bg : modelData.col; font.pixelSize: 15 }
+											Behavior on color { ColorAnimation { duration: 90 } }
+											QsText { anchors.centerIn: parent; text: modelData.icon; color: sysPwrMouse.containsMouse ? root.bg : modelData.col; font.pixelSize: 15; Behavior on color { ColorAnimation { duration: 90 } } }
 											MouseArea { id: sysPwrMouse; anchors.fill: parent; hoverEnabled: true; onClicked: root.openSubmenu(modelData.act) }
 										}
 									}
@@ -1942,7 +2083,7 @@ ShellRoot {
 									model: root.sysSubmenu === "display" ? root.monitorsList : []
 									Rectangle {
 										id: monCard; required property var modelData; required property int index
-										Layout.fillWidth: true; implicitHeight: monCardCol.implicitHeight + 16; radius: 14; color: root.color0
+										Layout.fillWidth: true; implicitHeight: monCardCol.implicitHeight + 16; radius: 14; color: root.cardBg; border.width: 1; border.color: root.cardBorderCol
 										ColumnLayout {
 											id: monCardCol; anchors { top: parent.top; left: parent.left; right: parent.right; margins: 8 } spacing: 8
 											QsBar {
@@ -1958,20 +2099,25 @@ ShellRoot {
 													Rectangle {
 														id: scaleChip; required property string modelData
 														property bool activeScale: parseFloat(monCard.modelData.scale) === parseFloat(modelData)
-														Layout.fillWidth: true; implicitHeight: 26; radius: 8; color: activeScale ? root.color2 : root.subtleFill
-														QsText { anchors.centerIn: parent; text: scaleChip.modelData + "x"; color: scaleChip.activeScale ? root.bg : root.fg; font.pixelSize: 11; font.bold: true }
-														MouseArea { anchors.fill: parent; onClicked: root.setMonitor(monCard.modelData, "", scaleChip.modelData) }
+														Layout.fillWidth: true; implicitHeight: 26; radius: 8
+														color: activeScale ? (scaleMouse.containsMouse ? root.withAlpha(root.color2, 0.22) : root.color2) : (scaleMouse.containsMouse ? root.color2 : root.subtleFill)
+														border.width: (activeScale && scaleMouse.containsMouse) ? 1 : 0; border.color: root.color2
+														Behavior on color { ColorAnimation { duration: 90 } }
+														QsText { anchors.centerIn: parent; text: scaleChip.modelData + "x"; color: scaleChip.activeScale ? (scaleMouse.containsMouse ? root.color2 : root.bg) : (scaleMouse.containsMouse ? root.bg : root.fg); font.pixelSize: 11; font.bold: true; Behavior on color { ColorAnimation { duration: 90 } } }
+														MouseArea { id: scaleMouse; anchors.fill: parent; hoverEnabled: true; onClicked: root.setMonitor(monCard.modelData, "", scaleChip.modelData) }
 													}
 												}
 											}
-											Item {
-												Layout.fillWidth: true; implicitHeight: 24
+											Rectangle {
+												Layout.fillWidth: true; implicitHeight: 28; radius: 8
+												color: resHdrMouse.containsMouse ? root.subtleFillHover : "transparent"
+												Behavior on color { ColorAnimation { duration: 90 } }
 												RowLayout {
-													anchors.fill: parent
-													QsText { text: "Resolution"; color: root.color8; font.pixelSize: 11; font.bold: true; Layout.fillWidth: true }
+													anchors { fill: parent; leftMargin: 4; rightMargin: 4 }
+													QsText { text: "Resolution"; color: resHdrMouse.containsMouse ? root.fg : root.color8; font.pixelSize: 11; font.bold: true; Layout.fillWidth: true }
 													RowLayout { spacing: 6; QsText { text: root.fmtMode(monCard.modelData.curMode); font.pixelSize: 11; font.bold: true } QsText { text: "󰅀"; color: root.color4; font.pixelSize: 13 } }
 												}
-												MouseArea { anchors.fill: parent; onClicked: root.expandedResMon = (root.expandedResMon === monCard.modelData.name ? "" : monCard.modelData.name) }
+												MouseArea { id: resHdrMouse; anchors.fill: parent; hoverEnabled: true; onClicked: root.expandedResMon = (root.expandedResMon === monCard.modelData.name ? "" : monCard.modelData.name) }
 											}
 											ListView {
 												visible: root.expandedResMon === monCard.modelData.name; Layout.fillWidth: true
@@ -1979,13 +2125,23 @@ ShellRoot {
 												model: visible ? monCard.modelData.modes : []
 												delegate: Rectangle {
 													id: modeRow; required property string modelData; property bool isCurrent: modelData === monCard.modelData.curMode
-													width: ListView.view.width; height: 30; radius: 8; color: isCurrent ? root.withAlpha(root.color4, 0.25) : root.subtleFill
+													width: ListView.view.width; height: 30; radius: 8
+													color: modeMouse.containsMouse ? root.color4 : (isCurrent ? root.withAlpha(root.color4, 0.25) : root.subtleFill)
+													border.width: isCurrent && !modeMouse.containsMouse ? 1 : 0; border.color: root.color4
+													Behavior on color { ColorAnimation { duration: 90 } }
 													RowLayout {
 														anchors.fill: parent; anchors.margins: 6
-														QsText { text: root.fmtMode(modeRow.modelData); color: modeRow.isCurrent ? root.color4 : root.fg; font.pixelSize: 11; font.bold: modeRow.isCurrent; Layout.fillWidth: true }
-														QsText { visible: modeRow.isCurrent; text: "Active"; color: root.color2; font.pixelSize: 10 }
+														QsText { text: root.fmtMode(modeRow.modelData); color: modeMouse.containsMouse ? root.bg : (modeRow.isCurrent ? root.color4 : root.fg); font.pixelSize: 11; font.bold: modeRow.isCurrent || modeMouse.containsMouse; Layout.fillWidth: true; Behavior on color { ColorAnimation { duration: 90 } } }
+														QsText { visible: modeRow.isCurrent; text: "Active"; color: modeMouse.containsMouse ? root.bg : root.color2; font.pixelSize: 10; font.bold: true }
 													}
-													MouseArea { anchors.fill: parent; onClicked: { root.expandedResMon = ""; root.setMonitor(monCard.modelData, modeRow.modelData, "") } }
+													MouseArea {
+														id: modeMouse; anchors.fill: parent; hoverEnabled: true
+														onClicked: {
+															let mon = monCard.modelData, chosen = modeRow.modelData
+															root.expandedResMon = ""
+															root.setMonitor(mon, chosen, "")
+														}
+													}
 												}
 											}
 										}
@@ -2006,7 +2162,7 @@ ShellRoot {
 						// System Tray Submenu
 						QsScrollCol {
 							visible: root.sysSubmenu === "tray"; maxHeight: 400; spacing: 6
-							Rectangle { visible: SystemTray.items.values.length === 0; Layout.fillWidth: true; implicitHeight: 44; radius: 12; color: root.color0; QsText { anchors.centerIn: parent; text: "No applications in System Tray"; color: root.color8 } }
+							Rectangle { visible: SystemTray.items.values.length === 0; Layout.fillWidth: true; implicitHeight: 44; radius: 12; color: root.cardBg; border.width: 1; border.color: root.cardBorderCol; QsText { anchors.centerIn: parent; text: "No applications in System Tray"; color: root.color8 } }
 							Repeater {
 								model: root.sysSubmenu === "tray" ? SystemTray.items.values : []
 								QsTile { id: traySubCard; required property var modelData; implicitHeight: 46; radius: 12; iconSource: modelData.icon; title: modelData.title || modelData.tooltipTitle || modelData.id || "Tray App"; rightText: modelData.hasMenu ? "Menu / Open" : "Open"; onTileClicked: btn => root.activateTrayItem(modelData, islandWin, traySubCard, btn) }
@@ -2033,17 +2189,20 @@ ShellRoot {
 								onRightClicked: root.runAndPoll(wirelessCol.isNet ? "nmcli dev wifi rescan 2>/dev/null || true" : "bluetoothctl --timeout 5 scan on >/dev/null 2>&1 &")
 							}
 							Rectangle {
-								visible: wirelessCol.hasHw && wirelessCol.savedList.length > 0; Layout.fillWidth: true; implicitHeight: savedCol.implicitHeight + 14; radius: 14; color: root.color0
+								visible: wirelessCol.hasHw && wirelessCol.savedList.length > 0; Layout.fillWidth: true; implicitHeight: savedCol.implicitHeight + 14; radius: 14
+								color: savedHdrMouse.containsMouse ? root.cardHoverBg : root.cardBg
+								border.width: 1; border.color: savedHdrMouse.containsMouse ? root.withAlpha(root.color4, 0.55) : root.cardBorderCol
+								Behavior on color { ColorAnimation { duration: 90 } }
 								ColumnLayout {
 									id: savedCol; anchors { top: parent.top; left: parent.left; right: parent.right; margins: 7 } spacing: 6
 									Item {
 										Layout.fillWidth: true; implicitHeight: 24
 										RowLayout {
 											anchors { fill: parent; leftMargin: 4; rightMargin: 4 }
-											QsText { text: wirelessCol.isNet ? "Saved Networks" : "Paired Devices"; color: root.color8; font.pixelSize: 11; font.bold: true; Layout.fillWidth: true }
+											QsText { text: wirelessCol.isNet ? "Saved Networks" : "Paired Devices"; color: savedHdrMouse.containsMouse ? root.fg : root.color8; font.pixelSize: 11; font.bold: true; Layout.fillWidth: true }
 											RowLayout { spacing: 6; QsText { text: wirelessCol.savedList.length + " saved"; font.pixelSize: 11; font.bold: true } QsText { text: "󰅀"; color: root.color4; font.pixelSize: 13 } }
 										}
-										MouseArea { anchors.fill: parent; onClicked: root.showSavedList = !root.showSavedList }
+										MouseArea { id: savedHdrMouse; anchors.fill: parent; hoverEnabled: true; onClicked: root.showSavedList = !root.showSavedList }
 									}
 									ColumnLayout {
 										visible: root.showSavedList; Layout.fillWidth: true; spacing: 4
@@ -2055,7 +2214,7 @@ ShellRoot {
 													anchors { fill: parent; leftMargin: 8; rightMargin: 6 } spacing: 6
 													QsText { text: wirelessCol.isNet ? "󰆼" : ""; color: root.color6; font.pixelSize: 13 }
 													QsText { text: modelData.name; font.pixelSize: 11; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
-													QsChip { text: "Connect"; textCol: root.color4; bgCol: root.subtleFillHover; radius: 6; onChipClicked: root.runAndPoll(wirelessCol.isNet ? ("nmcli connection up id " + root.shQuote(modelData.id)) : ("bluetoothctl connect " + modelData.id)) }
+													QsChip { text: "Connect"; textCol: root.color4; bgCol: root.subtleFillHover; radius: 6; onChipClicked: { if (wirelessCol.isNet) root.runAndPoll("nmcli connection up id " + root.shQuote(modelData.id)); else root.toggleBtDevice(modelData.id, false, true) } }
 													QsChip { text: "Forget"; textCol: root.color1; bgCol: root.subtleFillHover; radius: 6; boldText: false; onChipClicked: root.runAndPoll(wirelessCol.isNet ? ("nmcli connection delete id " + root.shQuote(modelData.id)) : ("bluetoothctl remove " + modelData.id)) }
 												}
 											}
@@ -2073,35 +2232,46 @@ ShellRoot {
 							Repeater {
 								model: wirelessCol.visible ? wirelessCol.devList : []
 								Rectangle {
-									id: devCard; required property var modelData; property bool isExpanded: root.expandedDevInfo === modelData.id
-									Layout.fillWidth: true; implicitHeight: isExpanded ? 74 : 44; radius: 12; color: modelData.connected ? root.withAlpha(root.color4, 0.18) : root.color0
-									border.width: modelData.connected ? 1 : 0; border.color: root.color4; clip: true
+									id: devCard; required property var modelData
+									property bool isExpanded: root.expandedDevInfo === modelData.id
+									property bool isBusy: !wirelessCol.isNet && root.btBusyMac === modelData.id
+									property bool isHov: devRowMouse.containsMouse
+									Layout.fillWidth: true; implicitHeight: isExpanded ? 74 : 44; radius: 12
+									color: modelData.connected ? (isHov ? root.cardActiveHoverBg : root.cardActiveBg) : (isHov ? root.cardHoverBg : root.cardBg)
+									border.width: 1; border.color: modelData.connected ? root.color4 : (isHov ? root.withAlpha(root.color4, 0.55) : root.cardBorderCol); clip: true
+									Behavior on color { ColorAnimation { duration: 90 } }
 									Behavior on implicitHeight { NumberAnimation { duration: 120; easing.type: Easing.OutQuad } }
 									ColumnLayout {
 										anchors.fill: parent; anchors.margins: 6; spacing: 6
 										RowLayout {
 											Layout.fillWidth: true; spacing: 8
-											Rectangle { implicitWidth: 32; implicitHeight: 32; radius: 9; color: modelData.connected ? root.color4 : root.subtleFill; QsText { anchors.centerIn: parent; text: wirelessCol.isNet ? "󰤨" : ""; color: modelData.connected ? root.bg : root.fg; font.pixelSize: 15 } }
+											Rectangle {
+												implicitWidth: 32; implicitHeight: 32; radius: 9
+												color: modelData.connected ? (devCard.isHov ? root.withAlpha(root.color4, 0.20) : root.color4) : (devCard.isHov ? root.color4 : root.subtleFill)
+												border.width: (modelData.connected && devCard.isHov) ? 1 : 0; border.color: root.color4
+												Behavior on color { ColorAnimation { duration: 90 } }
+												QsText { anchors.centerIn: parent; text: wirelessCol.isNet ? "󰤨" : ""; color: modelData.connected ? (devCard.isHov ? root.color4 : root.bg) : (devCard.isHov ? root.bg : root.fg); font.pixelSize: 15; Behavior on color { ColorAnimation { duration: 90 } } }
+											}
 											Item {
 												Layout.fillWidth: true; implicitHeight: 32
 												RowLayout {
 													anchors.fill: parent; spacing: 6
-													QsText { text: modelData.ssid; font.bold: modelData.connected; elide: Text.ElideRight; Layout.fillWidth: true }
-													QsText { text: modelData.connected ? "Disconnect" : (wirelessCol.isNet ? (modelData.signal + "%") : "Connect"); color: modelData.connected ? root.color1 : (wirelessCol.isNet ? root.color8 : root.color4); font.pixelSize: 10; font.bold: !wirelessCol.isNet || modelData.connected }
+													QsText { text: modelData.ssid; font.bold: modelData.connected || devCard.isHov; elide: Text.ElideRight; Layout.fillWidth: true }
+													QsText { text: devCard.isBusy ? "Working..." : (modelData.connected ? "Disconnect" : (wirelessCol.isNet ? (modelData.signal + "%") : (modelData.paired ? "Connect" : "Pair"))); color: devCard.isBusy ? root.color3 : (modelData.connected ? root.color1 : (wirelessCol.isNet ? (devCard.isHov ? root.color4 : root.color8) : root.color4)); font.pixelSize: 10; font.bold: !wirelessCol.isNet || modelData.connected || devCard.isHov }
 												}
 												MouseArea {
-													anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton
+													id: devRowMouse; anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.LeftButton | Qt.RightButton
 													onClicked: mouse => {
 														if (mouse.button === Qt.RightButton) root.expandedDevInfo = (root.expandedDevInfo === modelData.id ? "" : modelData.id)
 														else if (wirelessCol.isNet) {
 															if (modelData.connected) root.runAndPoll("nmcli con down id " + root.shQuote(modelData.ssid))
 															else if (root.savedWifiList.some(x => x.id === modelData.ssid) || modelData.sec === "Open" || modelData.sec === "" || modelData.sec === "--") root.runAndPoll("nmcli dev wifi connect " + root.shQuote(modelData.ssid))
 															else root.wifiPromptSsid = modelData.ssid
-														} else root.runAndPoll("bluetoothctl " + (modelData.connected ? "disconnect " : "connect ") + modelData.id)
+														} else root.toggleBtDevice(modelData.id, modelData.connected, Boolean(modelData.paired))
 													}
 												}
 											}
-											QsChip { implicitWidth: 26; implicitHeight: 26; fontSize: 13; boldText: false; text: "󰋼"; bgCol: devCard.isExpanded ? root.color4 : root.subtleFill; textCol: devCard.isExpanded ? root.bg : root.color4; onChipClicked: root.expandedDevInfo = (root.expandedDevInfo === modelData.id ? "" : modelData.id) }
+											QsChip { implicitWidth: 26; implicitHeight: 26; fontSize: 13; boldText: false; text: "󰋼"; solidAccent: devCard.isExpanded; bgCol: devCard.isExpanded ? root.color4 : root.subtleFill; textCol: devCard.isExpanded ? root.bg : root.color4; onChipClicked: root.expandedDevInfo = (root.expandedDevInfo === modelData.id ? "" : modelData.id) }
 										}
 										Rectangle { visible: devCard.isExpanded; Layout.fillWidth: true; implicitHeight: 22; radius: 6; color: root.subtleFill; QsText { anchors { left: parent.left; leftMargin: 8; right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter } text: modelData.details; color: root.color6; font.pixelSize: 10; elide: Text.ElideRight } }
 									}
@@ -2122,13 +2292,18 @@ ShellRoot {
 			}
 
 			// --- Right Pill (Audio & Brightness OSD) ---
+			QsShadow { target: rightOsdPill; targetRadius: rightOsdPill.radius }
 			Rectangle {
-				id: rightOsdPill; anchors { top: parent.top; left: centerPill.right; leftMargin: 10 } width: 40; height: 40; radius: 20; color: root.withAlpha(root.bg, root.panelAlpha)
+				id: rightOsdPill; anchors { top: parent.top; topMargin: 4; left: centerPill.right; leftMargin: 10 } width: 40; height: 40; radius: 20
+				property color osdAccent: root.osdMode === "mic" ? root.color2 : (root.osdMode === "brightness" ? root.color3 : root.color4)
+				property bool isMutedNow: (root.osdMode === "volume" && root.outMuted) || (root.osdMode === "mic" && root.micMuted)
+				color: rightHover.hovered ? osdAccent : root.withAlpha(root.bg, root.panelAlpha)
+				Behavior on color { ColorAnimation { duration: 90 } }
 				property real arcPct: root.osdMode === "brightness" ? (root.brightnessPct / 100.0) : (root.osdMode === "mic" ? (root.micMuted ? 0 : root.micVolPct / 100.0) : (root.outMuted ? 0 : root.outVolPct / 100.0))
 				property string centerIcon: root.osdMode === "brightness" ? "󰃠" : (root.osdMode === "mic" ? (root.micMuted ? (root.isHeadsetMic ? "󰋐" : "󰍭") : (root.isHeadsetMic ? "󰋎" : "󰍬")) : (root.outMuted ? (root.isHeadphones ? "󰟎" : "󰖁") : (root.isHeadphones ? "󰋋" : "󰕾")))
 				HoverHandler { id: rightHover }
-				QsRing { anchors.fill: parent; pct: rightOsdPill.arcPct; strokeCol: root.osdMode === "mic" ? root.color2 : (root.osdMode === "brightness" ? root.color3 : root.color4) }
-				QsText { anchors.centerIn: parent; text: rightOsdPill.centerIcon; color: ((root.osdMode === "volume" && root.outMuted) || (root.osdMode === "mic" && root.micMuted)) ? root.color1 : root.fg; font.pixelSize: 15; font.bold: true }
+				QsRing { anchors.fill: parent; pct: rightOsdPill.arcPct; strokeCol: rightHover.hovered ? root.bg : rightOsdPill.osdAccent; trackCol: rightHover.hovered ? root.withAlpha(root.bg, 0.25) : root.subtleFillHover }
+				QsText { anchors.centerIn: parent; text: rightOsdPill.centerIcon; color: rightHover.hovered ? root.bg : (rightOsdPill.isMutedNow ? root.color1 : root.fg); font.pixelSize: 15; font.bold: true; Behavior on color { ColorAnimation { duration: 90 } } }
 				MouseArea {
 					anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton
 					onClicked: mouse => { if (mouse.button === Qt.RightButton) root.runCmd("pavucontrol"); else root.toggleAudioMute(root.osdMode === "mic") }
@@ -2144,13 +2319,17 @@ ShellRoot {
 		QsLayerWin {
 			visible: root.popupNotifications.length > 0 && root.centerMode === "none" && !root.screenLocked
 			WlrLayershell.layer: WlrLayer.Overlay; WlrLayershell.namespace: "swaync-notification-window"
-			margins.top: 56; implicitWidth: 360; implicitHeight: notifPopupCol.implicitHeight + 16
+			margins.top: 56; implicitWidth: 376; implicitHeight: notifPopupCol.implicitHeight + 24
 			ColumnLayout {
-				id: notifPopupCol; anchors.fill: parent; anchors.margins: 8; spacing: 8
+				id: notifPopupCol; anchors.fill: parent; anchors.margins: 12; spacing: 10
 				Repeater {
 					model: root.popupNotifications
 					Rectangle {
-						required property var modelData; Layout.fillWidth: true; implicitHeight: 68; radius: 16; color: root.withAlpha(root.color0, root.panelAlpha); border.width: 2; border.color: root.color4
+						id: popCard; required property var modelData; Layout.fillWidth: true; implicitHeight: 68; radius: 16; color: root.withAlpha(root.bg, root.panelAlpha); border.width: 2; border.color: root.color4
+						Repeater {
+							model: !root.blurActive ? [{ "s": 8, "dy": 4, "a": 0.06 }, { "s": 4, "dy": 3, "a": 0.12 }, { "s": 2, "dy": 1, "a": 0.18 }] : []
+							Rectangle { required property var modelData; z: -1; x: -modelData.s; y: modelData.dy - modelData.s + 1; width: popCard.width + modelData.s * 2; height: popCard.height + modelData.s * 2; radius: popCard.radius + modelData.s; color: Qt.rgba(0, 0, 0, modelData.a) }
+						}
 						ColumnLayout {
 							anchors.fill: parent; anchors.margins: 12; spacing: 3
 							QsText { text: modelData.summary || "Notification"; color: root.color4; font.pixelSize: 13; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
@@ -2264,37 +2443,41 @@ ShellRoot {
 					}
 
 					RowLayout {
-						anchors { left: parent.left; bottom: parent.bottom; leftMargin: 32; bottomMargin: 26 } spacing: 8
-						QsText { text: "SESSION"; color: root.withAlpha(root.fg, 0.6); font.pixelSize: 11; font.letterSpacing: 2 }
-						QsText { text: "|"; color: root.color4; font.pixelSize: 11; font.bold: true }
-						QsText { text: root.isHyprland ? "HYPRLAND" : "NIRI"; font.pixelSize: 11; font.bold: true; font.letterSpacing: 2 }
+						anchors { left: parent.left; bottom: parent.bottom; leftMargin: 36; bottomMargin: 28 } spacing: 10
+						QsText { text: "SESSION"; color: root.withAlpha(root.fg, 0.65); font.pixelSize: 14; font.letterSpacing: 2.5 }
+						QsText { text: "|"; color: root.color4; font.pixelSize: 14; font.bold: true }
+						QsText { text: root.isHyprland ? "HYPRLAND" : "NIRI"; font.pixelSize: 14; font.bold: true; font.letterSpacing: 2.5 }
 					}
 					Rectangle {
-						visible: root.activePlayer !== null; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 20 }
-						implicitWidth: lockMediaRow.implicitWidth + 24; implicitHeight: 38; radius: 19; color: root.withAlpha(root.bg, 0.55); border.width: 1; border.color: root.withAlpha(root.color4, 0.4)
+						visible: root.activePlayer !== null; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 22 }
+						implicitWidth: lockMediaRow.implicitWidth + 28; implicitHeight: 44; radius: 22; color: root.withAlpha(root.bg, 0.55); border.width: 1; border.color: root.withAlpha(root.color4, 0.45)
 						RowLayout {
 							id: lockMediaRow; anchors.centerIn: parent; spacing: 12
-							QsAlbumArt { boxSize: 24; radius: 6; iconSize: 13 }
-							QsText { Layout.maximumWidth: 200; font.pixelSize: 11; elide: Text.ElideRight; text: (root.activePlayer && root.activePlayer.trackTitle) ? (root.activePlayer.trackTitle + (root.activePlayer.trackArtist ? " — " + root.activePlayer.trackArtist : "")) : "Media Playing" }
-							QsMediaControls { btnSize: 20; playSize: 20; iconSize: 14; playIconSize: 15; spacing: 10; pillBg: false }
+							QsAlbumArt { boxSize: 28; radius: 7; iconSize: 15 }
+							QsText { Layout.maximumWidth: 240; font.pixelSize: 13; elide: Text.ElideRight; text: (root.activePlayer && root.activePlayer.trackTitle) ? (root.activePlayer.trackTitle + (root.activePlayer.trackArtist ? " — " + root.activePlayer.trackArtist : "")) : "Media Playing" }
+							QsMediaControls { btnSize: 24; playSize: 24; iconSize: 16; playIconSize: 17; spacing: 10; pillBg: false }
 						}
 					}
 					Item {
-						anchors { right: parent.right; bottom: parent.bottom; rightMargin: 32; bottomMargin: 26 } implicitWidth: 110; implicitHeight: lockPowerHover.hovered ? lockPowerCol.implicitHeight : 22
+						anchors { right: parent.right; bottom: parent.bottom; rightMargin: 36; bottomMargin: 28 } implicitWidth: 150; implicitHeight: lockPowerHover.hovered ? lockPowerCol.implicitHeight : 28
 						HoverHandler { id: lockPowerHover }
 						ColumnLayout {
-							id: lockPowerCol; anchors { right: parent.right; bottom: parent.bottom } spacing: 10
+							id: lockPowerCol; anchors { right: parent.right; bottom: parent.bottom } spacing: 8
 							Repeater {
 								model: [{ "label": "HIBERNATE", "act": "hibernate" }, { "label": "SUSPEND", "act": "suspend" }, { "label": "REBOOT", "act": "reboot" }]
-								Item {
-									required property var modelData; visible: lockPowerHover.hovered && (modelData.act !== "hibernate" || root.canHibernate); Layout.alignment: Qt.AlignRight; implicitWidth: pwrOptTxt.implicitWidth + 8; implicitHeight: 20
-									QsText { id: pwrOptTxt; anchors { right: parent.right; verticalCenter: parent.verticalCenter } text: modelData.label; color: pwrOptMouse.containsMouse ? root.color4 : root.withAlpha(root.fg, 0.75); font.pixelSize: 11; font.bold: pwrOptMouse.containsMouse; font.letterSpacing: 2 }
+								Rectangle {
+									required property var modelData; visible: lockPowerHover.hovered && (modelData.act !== "hibernate" || root.canHibernate); Layout.alignment: Qt.AlignRight; implicitWidth: pwrOptTxt.implicitWidth + 18; implicitHeight: 28; radius: 8
+									color: pwrOptMouse.containsMouse ? root.color4 : "transparent"
+									Behavior on color { ColorAnimation { duration: 90 } }
+									QsText { id: pwrOptTxt; anchors.centerIn: parent; text: modelData.label; color: pwrOptMouse.containsMouse ? root.bg : root.withAlpha(root.fg, 0.8); font.pixelSize: 14; font.bold: pwrOptMouse.containsMouse; font.letterSpacing: 2 }
 									MouseArea { id: pwrOptMouse; anchors.fill: parent; hoverEnabled: true; onClicked: root.execPower(modelData.act) }
 								}
 							}
-							Item {
-								Layout.alignment: Qt.AlignRight; implicitWidth: shutdownTxt.implicitWidth + 8; implicitHeight: 20
-								QsText { id: shutdownTxt; anchors { right: parent.right; verticalCenter: parent.verticalCenter } text: "SHUTDOWN"; color: shutdownMouse.containsMouse ? root.color1 : root.withAlpha(root.fg, 0.8); font.pixelSize: 11; font.bold: true; font.letterSpacing: 2 }
+							Rectangle {
+								Layout.alignment: Qt.AlignRight; implicitWidth: shutdownTxt.implicitWidth + 18; implicitHeight: 28; radius: 8
+								color: shutdownMouse.containsMouse ? root.color1 : "transparent"
+								Behavior on color { ColorAnimation { duration: 90 } }
+								QsText { id: shutdownTxt; anchors.centerIn: parent; text: "SHUTDOWN"; color: shutdownMouse.containsMouse ? root.bg : root.withAlpha(root.fg, 0.85); font.pixelSize: 14; font.bold: true; font.letterSpacing: 2 }
 								MouseArea { id: shutdownMouse; anchors.fill: parent; hoverEnabled: true; onClicked: root.execPower("poweroff") }
 							}
 						}
