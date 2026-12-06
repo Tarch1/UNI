@@ -58,11 +58,26 @@ elif [[ "${1:-}" == "--pipewire" ]]; then
 	for _ in {1..40}; do [[ -S "$rt/pulse/native" ]] && break; sleep 0.05; done
 	exit 0
 elif [[ "${1:-}" == "--clipboard" ]]; then
-	pci_out=$(lspci 2>/dev/null || true)
-	if command -v spice-vdagent >/dev/null 2>&1 && grep -qiE "Virtio|QXL" <<< "$pci_out"; then
+	hw_info=$(lspci 2>/dev/null || cat /sys/class/dmi/id/{sys_vendor,product_name,board_vendor} 2>/dev/null || true)
+	if command -v spice-vdagent >/dev/null 2>&1 && grep -qiE "Virtio|QXL|QEMU" <<< "$hw_info"; then
 		pkill -u "$UID" -x spice-vdagent 2>/dev/null || true
 		exec spice-vdagent
 	fi
+	is_vmware=0; is_vbox=0
+	if { command -v vmware-user >/dev/null 2>&1 || command -v vmtoolsd >/dev/null 2>&1; } && grep -qi "VMware" <<< "$hw_info"; then
+		is_vmware=1
+	elif command -v VBoxClient >/dev/null 2>&1 && grep -qiE "VirtualBox|InnoTek" <<< "$hw_info"; then
+		is_vbox=1
+	else
+		exit 0
+	fi
+	for _ in {1..50}; do
+		if [[ -z "${DISPLAY:-}" ]]; then
+			for _xs in /tmp/.X11-unix/X*; do [[ -S "$_xs" ]] && { export DISPLAY=":${_xs##*/X}"; break; }; done
+		fi
+		[[ -n "${DISPLAY:-}" && -S "/tmp/.X11-unix/X${DISPLAY#:}" ]] && break
+		sleep 0.1
+	done
 	start_vmusr() {
 		pkill -u "$UID" -f "vmtoolsd -n vmusr" 2>/dev/null || true
 		if command -v vmware-user >/dev/null 2>&1; then
@@ -71,26 +86,14 @@ elif [[ "${1:-}" == "--clipboard" ]]; then
 			XDG_SESSION_TYPE=x11 GDK_BACKEND=x11 vmtoolsd -n vmusr >/dev/null 2>&1 &
 		fi
 	}
-	is_vmware=0; is_vbox=0
-	if { command -v vmware-user >/dev/null 2>&1 || command -v vmtoolsd >/dev/null 2>&1; } && grep -qi "VMware" <<< "$pci_out"; then
-		is_vmware=1
-		for _ in {1..50}; do
-			if [[ -z "${DISPLAY:-}" ]]; then
-				for _xs in /tmp/.X11-unix/X*; do [[ -S "$_xs" ]] && { export DISPLAY=":${_xs##*/X}"; break; }; done
-			fi
-			[[ -n "${DISPLAY:-}" && -S "/tmp/.X11-unix/X${DISPLAY#:}" ]] && break
-			sleep 0.1
-		done
+	if (( is_vmware == 1 )); then
 		xclip -o -selection clipboard >/dev/null 2>&1 || true
 		sleep 0.3
 		start_vmusr
-	elif command -v VBoxClient >/dev/null 2>&1 && grep -qiE "VirtualBox|InnoTek" <<< "$pci_out"; then
-		is_vbox=1
+	elif (( is_vbox == 1 )); then
 		pkill -u "$UID" -x VBoxClient 2>/dev/null || true
-		sleep 1
+		sleep 0.5
 		VBoxClient --clipboard >/dev/null 2>&1 &
-	else
-		exit 0
 	fi
 	command -v xclip >/dev/null 2>&1 && command -v wl-paste >/dev/null 2>&1 && command -v wl-copy >/dev/null 2>&1 || exit 0
 	old_x=""; old_w=""; last_ts=${EPOCHSECONDS:-0}
@@ -113,10 +116,11 @@ elif [[ "${1:-}" == "--clipboard" ]]; then
 	exit 0
 fi
 
+LOCK_FLAG="${XDG_RUNTIME_DIR:-/run/user/$UID}/qs_lock_active"
 cleanup_session() {
-	rm -f "/tmp/qs_lock_active_$UID" 2>/dev/null || true
+	rm -f "$LOCK_FLAG" 2>/dev/null || true
 	pkill -u "$UID" -x "quickshell|waybar|swaync|hyprpaper|awww-daemon|fuzzel|hypridle|wlsunset|wf-recorder" 2>/dev/null || true
-	pkill -u "$UID" -f "[t]heming --daemon|[q]s-session --clipboard" 2>/dev/null || true
+	pkill -u "$UID" -f "[t]heming --daemon|[q]s-session --clipboard|[v]mtoolsd -n vmusr" 2>/dev/null || true
 	is_systemd || pkill -u "$UID" -x "wireplumber|pipewire-pulse|pipewire" 2>/dev/null || true
 }
 cleanup_session
@@ -133,7 +137,7 @@ if [[ -f "/run/qs-session/$USER/unlocked" ]]; then
 	export QS_START_LOCKED=0
 elif [[ "${1:-}" == "--locked" ]]; then
 	export QS_START_LOCKED=1
-	touch "/tmp/qs_lock_active_$UID"
+	touch "$LOCK_FLAG" 2>/dev/null || true
 else
 	export QS_START_LOCKED=0
 fi
