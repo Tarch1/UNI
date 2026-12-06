@@ -2,7 +2,7 @@
 AUTOLOGIN_USER="__USER__"
 is_systemd() { [[ -d /run/systemd/system ]]; }
 
-if [[ "${1:-}" == "--autologin" || ( "$EUID" -eq 0 && "${1:-}" != "--switch" && "${1:-}" != "--pipewire" && "${1:-}" != "--clipboard" ) ]]; then
+if [[ "${1:-}" == "--autologin" || ( "$EUID" -eq 0 && ! "${1:-}" =~ ^--(switch|pipewire|clipboard|suspend)$ ) ]]; then
 	id "$AUTOLOGIN_USER" >/dev/null 2>&1 || AUTOLOGIN_USER="__USER__"
 	exec /bin/login -f "$AUTOLOGIN_USER"
 elif [[ "${1:-}" == "--switch" ]]; then
@@ -42,6 +42,25 @@ elif [[ "${1:-}" == "--switch" ]]; then
 	install -d -m 0755 /run/qs-session
 	install -d -m 0700 -o "$target_user" -g "$target_gid" "/run/qs-session/$target_user"
 	install -m 0600 -o "$target_user" -g "$target_gid" /dev/null "/run/qs-session/$target_user/unlocked"
+	exit 0
+elif [[ "${1:-}" == "--suspend" ]]; then
+	if [[ "${2:-}" == "--lock" ]]; then
+		if pgrep -u "$UID" -x quickshell >/dev/null; then
+			quickshell ipc call lock lock >/dev/null 2>&1 || true
+		elif command -v hyprlock >/dev/null 2>&1 && ! pgrep -u "$UID" -x hyprlock >/dev/null; then
+			if [[ "${LIBGL_ALWAYS_SOFTWARE:-}" == "1" ]]; then
+				env -u LIBGL_ALWAYS_SOFTWARE hyprlock >/dev/null 2>&1 &
+			else
+				hyprlock >/dev/null 2>&1 &
+			fi
+		fi
+	fi
+	sleep 0.3
+	if { [[ -f /etc/elogind/sleep.conf.d/10-installer-hibernate.conf ]] || [[ -f /etc/systemd/sleep.conf.d/10-installer-hibernate.conf ]]; } && grep -qi discharging /sys/class/power_supply/BAT*/status 2>/dev/null; then
+		loginctl suspend-then-hibernate 2>/dev/null || loginctl suspend 2>/dev/null || sudo -n zzz 2>/dev/null || zzz
+	else
+		loginctl suspend 2>/dev/null || sudo -n zzz 2>/dev/null || zzz
+	fi
 	exit 0
 elif [[ "${1:-}" == "--pipewire" ]]; then
 	dbus-update-activation-environment --all 2>/dev/null || true
