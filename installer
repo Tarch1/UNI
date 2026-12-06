@@ -10,6 +10,58 @@ trap 'SHOWerror' ERR
 
 CR () { "$chroot" /mnt "$@" ; }
 CR_USER () { CR sudo -Hu "$UN" bash -c "$1" ; }
+create_init_service () {
+	local name="$1" desc="$2" bin="$3" openrc_dep="${4:-need localmount}" os_l="${OS,,}"
+	if [[ "$os_l" == "arch" ]]; then
+		if [[ -f "/mnt/usr/lib/systemd/system/${name}.service" ]]; then Services+=( "$name" ) ; fi
+	elif [[ "$os_l:$init_sys" == "artix:openrc" ]]; then
+		if [[ ! -f "/mnt/etc/init.d/$name" ]]; then
+			printf '#!/sbin/openrc-run\nname="%s"\ncommand="%s"\ncommand_background="yes"\npidfile="/run/${RC_SVCNAME}.pid"\ndepend() {\n\t%b\n}\n' "$desc" "$bin" "$openrc_dep" > "/mnt/etc/init.d/$name"
+			chmod +x "/mnt/etc/init.d/$name"
+		fi
+		Services+=( "$name" )
+	elif [[ "$os_l:$init_sys" =~ ^(void:.*|artix:runit)$ ]]; then
+		local sv_dir="/mnt/etc/sv/$name"
+		if [[ "$os_l" == "artix" ]]; then sv_dir="/mnt/etc/runit/sv/$name" ; fi
+		if [[ ! -d "$sv_dir" ]]; then
+			mkdir -p "$sv_dir"
+			printf '#!/bin/sh\nexec %s\n' "$bin" > "$sv_dir/run"
+			chmod +x "$sv_dir/run"
+		fi
+		Services+=( "$name" )
+	elif [[ "$os_l:$init_sys" == "artix:dinit" ]]; then
+		if [[ ! -f "/mnt/etc/dinit.d/$name" && ! -f "/mnt/usr/lib/dinit.d/$name" ]]; then
+			mkdir -p /mnt/etc/dinit.d
+			printf 'type = process\ncommand = %s\nrestart = true\n' "$bin" > "/mnt/etc/dinit.d/$name"
+		fi
+		Services+=( "$name" )
+	fi
+}
+luks_open_new () {
+	local dev="$1" name="$2" rota="" open_opts=()
+	wipefs -a "$dev" 2>/dev/null || true
+	printf '%s' "$PASS" | cryptsetup luksFormat --type luks2 -q "$dev" -d -
+	rota=$(lsblk -dnpo ROTA "$dev" 2>/dev/null | tr -d ' ' || true)
+	if [[ "$rota" == "0" ]]; then
+		open_opts=( --allow-discards --perf-no_read_workqueue --perf-no_write_workqueue --persistent )
+	fi
+	printf '%s' "$PASS" | cryptsetup open "${open_opts[@]}" "$dev" "$name" -d -
+}
+part_path () {
+	local p="" ; if [[ "$1" =~ [0-9]$ ]]; then p="p" ; fi
+	printf '%s%s%s' "$1" "$p" "$2"
+}
+prepare_drive () {
+	local disk="$1" d_base="${1##*/}" d
+	unmount_drive "$disk"
+	if lsblk -rnpo TYPE "$disk" 2>/dev/null | grep -qE '^(crypt|lvm|dm|raid)' || compgen -G "/sys/class/block/${d_base}*/holders/*" >/dev/null; then
+		echo "[!] CRITICAL: $disk is still held by active kernel mappings/holders. Please reboot the Live ISO cleanly and re-run installer." >&2
+		return 1
+	fi
+	for d in "$disk"?* "$disk"; do [[ -b "$d" ]] && wipefs -af "$d" 2>/dev/null || true ; done
+	sgdisk -ozZ "$disk"
+	if command -v partprobe &>/dev/null; then timeout -k 2 5 partprobe "$disk" 2>/dev/null || true ; fi
+}
 unmount_drive () {
 	local disk="$1" dev type mp sw dm_name
 	[[ -b "$disk" ]] || return 0
@@ -48,20 +100,6 @@ unmount_drive () {
 wait_device () {
 	local dev
 	for dev in "$@"; do [[ -n "$dev" ]] || continue ; for _ in {1..50}; do [[ -b "$dev" ]] && break ; sleep 0.1 ; done ; done
-}
-part_path () {
-	local p="" ; if [[ "$1" =~ [0-9]$ ]]; then p="p" ; fi
-	printf '%s%s%s' "$1" "$p" "$2"
-}
-luks_open_new () {
-	local dev="$1" name="$2" extra="${3:-}" rota="" open_opts=()
-	wipefs -a "$dev" 2>/dev/null || true
-	printf '%s' "$PASS" | cryptsetup luksFormat --type luks2 ${extra:+$extra} -q "$dev" -d -
-	rota=$(lsblk -dnpo ROTA "$dev" 2>/dev/null | tr -d ' ' || true)
-	if [[ "$rota" == "0" ]]; then
-		open_opts=( --allow-discards --perf-no_read_workqueue --perf-no_write_workqueue --persistent )
-	fi
-	printf '%s' "$PASS" | cryptsetup open "${open_opts[@]}" "$dev" "$name" -d -
 }
 Check_required_files () {
 	local files=( Bootloader/Refind/themes/Blur-theme/theme.conf Bootloader/Grub-Sekiro/{theme.txt,sekiro_1920x1080.png,select_c.png} Bootloader/Grub-Eiffel/{theme.txt,eiffel_tower_under_construction.png,select_c.png} Conf_files/Quickshell/{qs-session,shell.qml} Conf_files/Wallpapers/theming )
@@ -125,15 +163,7 @@ DiskPartition () {
 		echo "[i] Installing live tools: ${live_pkgs[*]}"
 		$PKGmanager$PKGinst "${PKGskp[@]}" "${live_pkgs[@]}" </dev/tty >/dev/tty 2>&1
 	fi
-	unmount_drive "$DRIVE"
-	local _drv_base="${DRIVE##*/}"
-	if lsblk -rnpo TYPE "$DRIVE" 2>/dev/null | grep -qE '^(crypt|lvm|dm|raid)' || compgen -G "/sys/class/block/${_drv_base}*/holders/*" >/dev/null; then
-		echo "[!] CRITICAL: $DRIVE is still held by active kernel mappings/holders. Please reboot the Live ISO cleanly and re-run installer." >&2
-		return 1
-	fi
-	for d in "$DRIVE"?* "$DRIVE"; do [[ -b "$d" ]] && wipefs -af "$d" 2>/dev/null || true ; done
-	sgdisk -ozZ "$DRIVE"
-	if command -v partprobe &>/dev/null; then timeout -k 2 5 partprobe "$DRIVE" 2>/dev/null || true ; fi
+	prepare_drive "$DRIVE" || return 1
 	SWAP_PART=""
 	if [[ "${LVM:-0}" -eq 0 && "$SWAP" == "partition" ]]; then
 		local swap_gb="${SWAP_DIM:-4}"
@@ -153,15 +183,7 @@ DiskPartition () {
 	wait_device "$BOOT_PART" "$ROOT_PART" "$SWAP_PART"
 	echo "DRIVE=$DRIVE DEVICE=$DEVICE"
 	if [[ "$ADD_SETUP" -eq 1 && "$ADD_FORMAT" -eq 1 && -n "$ADD_DRIVE" ]]; then
-		unmount_drive "$ADD_DRIVE"
-		local _add_base="${ADD_DRIVE##*/}"
-		if lsblk -rnpo TYPE "$ADD_DRIVE" 2>/dev/null | grep -qE '^(crypt|lvm|dm|raid)' || compgen -G "/sys/class/block/${_add_base}*/holders/*" >/dev/null; then
-			echo "[!] CRITICAL: $ADD_DRIVE is still held by active kernel mappings/holders. Please reboot the Live ISO cleanly and re-run installer." >&2
-			return 1
-		fi
-		for d in "$ADD_DRIVE"?* "$ADD_DRIVE"; do [[ -b "$d" ]] && wipefs -af "$d" 2>/dev/null || true ; done
-		sgdisk -ozZ "$ADD_DRIVE"
-		if command -v partprobe &>/dev/null; then timeout -k 2 5 partprobe "$ADD_DRIVE" 2>/dev/null || true ; fi
+		prepare_drive "$ADD_DRIVE" || return 1
 		parted -s "$ADD_DRIVE" -- mktable gpt mkpart "DATA" 1MiB 100%
 		ADD_PARTS=("$(part_path "$ADD_DRIVE" 1)")
 		wait_device "${ADD_PARTS[@]}"
@@ -535,40 +557,11 @@ ServiceSetup () {
 	fi
 	if [[ "$VBTsel" -eq 1 && "$VM_TYPE" == "vbox" && "$os_l" != "artix" ]]; then Services+=( vboxservice ) ; fi
 	if [[ "$VBTsel" -eq 1 && "$VM_TYPE" == "vmware" ]]; then
-		if [[ "$os_l" == "arch" ]]; then
-			Services+=( vmtoolsd )
-		elif [[ "$os_l:$init_sys" == "artix:openrc" ]]; then
-			if [[ ! -f /mnt/etc/init.d/vmtoolsd ]]; then
-				printf '#!/sbin/openrc-run\nname="VMware Tools Daemon"\ncommand="/usr/bin/vmtoolsd"\ncommand_background="yes"\npidfile="/run/${RC_SVCNAME}.pid"\ndepend() {\n\tneed localmount\n\tafter dbus\n}\n' > /mnt/etc/init.d/vmtoolsd
-				chmod +x /mnt/etc/init.d/vmtoolsd
-			fi
-			Services+=( vmtoolsd )
-		elif [[ "$os_l:$init_sys" =~ ^(void:.*|artix:runit)$ ]]; then
-			local vm_sv="/mnt/etc/sv/vmtoolsd" ; if [[ "$os_l" == "artix" ]]; then vm_sv="/mnt/etc/runit/sv/vmtoolsd" ; fi
-			if [[ ! -d "$vm_sv" ]]; then
-				mkdir -p "$vm_sv" ; printf '#!/bin/sh\nexec /usr/bin/vmtoolsd\n' > "$vm_sv/run" ; chmod +x "$vm_sv/run"
-			fi
-			Services+=( vmtoolsd )
-		elif [[ "$os_l:$init_sys" == "artix:dinit" ]]; then
-			if [[ ! -f /mnt/etc/dinit.d/vmtoolsd && ! -f /mnt/usr/lib/dinit.d/vmtoolsd ]]; then
-				mkdir -p /mnt/etc/dinit.d
-				printf 'type = process\ncommand = /usr/bin/vmtoolsd\nrestart = true\n' > /mnt/etc/dinit.d/vmtoolsd
-			fi
-			Services+=( vmtoolsd )
-		fi
+		create_init_service "vmtoolsd" "VMware Tools Daemon" "/usr/bin/vmtoolsd" 'need localmount\n\tafter dbus'
 	fi
 	if [[ "$dm_l" =~ ^(ly|greetd|lightdm|sddm|gdm)$ ]]; then Services+=( "$dm_l" ) ; fi
 	if [[ "${GPUMANAGERsel,,}" == "cardwire" ]]; then
-		if [[ "$os_l:$init_sys" == "artix:openrc" ]]; then
-			printf '#!/sbin/openrc-run\nname="Cardwire GPU Manager"\ncommand="/usr/bin/cardwire"\ncommand_background="yes"\npidfile="/run/${RC_SVCNAME}.pid"\ndepend() {\n\tneed localmount devfs\n\tafter bootmisc\n}\n' > /mnt/etc/init.d/cardwire
-			chmod +x /mnt/etc/init.d/cardwire
-			Services+=( cardwire )
-		elif [[ "$os_l:$init_sys" =~ ^(void:.*|artix:runit)$ ]]; then
-			local sv_dir="/mnt/etc/sv/cardwire" ; if [[ "$os_l" == "artix" ]]; then sv_dir="/mnt/etc/runit/sv/cardwire" ; fi
-			mkdir -p "$sv_dir" ; printf '#!/bin/sh\nexec /usr/bin/cardwire\n' > "$sv_dir/run" ; chmod +x "$sv_dir/run"
-			Services+=( cardwire )
-		elif [[ "$os_l" == "arch" && -f /mnt/usr/lib/systemd/system/cardwire.service ]]; then Services+=( cardwire )
-		fi
+		create_init_service "cardwire" "Cardwire GPU Manager" "/usr/bin/cardwire" 'need localmount devfs\n\tafter bootmisc'
 	fi
 	for s in "${Services[@]}"; do
 		local sv="" cand=""
@@ -680,39 +673,18 @@ BootloaderSetup () {
 	initrd_flags+="initrd=\\${irfs}"
 
 	if [[ "${LVM:-0}" -eq 1 ]]; then root_dev="/dev/mapper/vg0-root"
-	elif [[ "${CRYPT:-0}" -eq 1 ]]; then
-		if [[ "$IRF" == "dracut" ]]; then root_dev="UUID=${ROOT_FS_UUID}"
-		else root_dev="/dev/mapper/${CRYPT_ROOT_NAME}" ; fi
+	elif [[ "${CRYPT:-0}" -eq 1 && "$IRF" != "dracut" ]]; then root_dev="/dev/mapper/${CRYPT_ROOT_NAME}"
 	else root_dev="UUID=${ROOT_FS_UUID}" ; fi
 
 	if [[ "${CRYPT:-0}" -eq 1 ]]; then
-		if [[ "$IRF" == "booster" ]]; then
-			luks_flags="root=${root_dev}"
-			grub_luks=""
-		elif [[ "$IRF" == "dracut" ]]; then
-			luks_flags="rd.luks.uuid=${CRYPT_ROOT_UUID}"
-			if [[ "${LVM:-0}" -eq 1 ]]; then
-				luks_flags+=" rd.lvm.lv=vg0/root"
-				if [[ "$SWAP" == "lvm" ]]; then luks_flags+=" rd.lvm.lv=vg0/swap" ; fi
-			fi
-			grub_luks="$luks_flags "
-			luks_flags+=" root=${root_dev}"
-		else
-			luks_flags="cryptdevice=UUID=${CRYPT_ROOT_UUID}:${CRYPT_ROOT_NAME}"
-			grub_luks="$luks_flags "
-			luks_flags+=" root=${root_dev}"
-		fi
-	else
-		if [[ "${LVM:-0}" -eq 1 && "$IRF" == "dracut" ]]; then
-			luks_flags="rd.lvm.lv=vg0/root"
-			if [[ "$SWAP" == "lvm" ]]; then luks_flags+=" rd.lvm.lv=vg0/swap" ; fi
-			grub_luks="$luks_flags "
-			luks_flags+=" root=${root_dev}"
-		else
-			luks_flags="root=${root_dev}"
-			grub_luks=""
-		fi
+		if [[ "$IRF" == "dracut" ]]; then grub_luks="rd.luks.uuid=${CRYPT_ROOT_UUID} "
+		elif [[ "$IRF" != "booster" ]]; then grub_luks="cryptdevice=UUID=${CRYPT_ROOT_UUID}:${CRYPT_ROOT_NAME} " ; fi
 	fi
+	if [[ "${LVM:-0}" -eq 1 && "$IRF" == "dracut" ]]; then
+		grub_luks+="rd.lvm.lv=vg0/root "
+		if [[ "$SWAP" == "lvm" ]]; then grub_luks+="rd.lvm.lv=vg0/swap " ; fi
+	fi
+	luks_flags="${grub_luks}root=${root_dev}"
 
 	if [[ "${HIB:-0}" -eq 1 && -n "$RESUME_DEV" ]]; then
 		res_flag="resume=${RESUME_DEV}"
@@ -727,10 +699,9 @@ BootloaderSetup () {
 	local e_dev="$DRIVE" e_num="${BOOT_PART##*[a-z]}"
 	case "${BL,,}" in
 		refind)         CR refind-install
-						local e_fld='BOOT' ; if [[ "$FW" -eq 1 ]]; then e_fld='refind' ; fi
-						mkdir -p /mnt/boot/EFI/"$e_fld"/themes ; cp -r "${SCRIPT_DIR}/Bootloader/Refind/themes/"* /mnt/boot/EFI/"$e_fld"/themes/
+						mkdir -p /mnt/boot/EFI/refind/themes ; cp -r "${SCRIPT_DIR}/Bootloader/Refind/themes/"* /mnt/boot/EFI/refind/themes/
 						local r_res="max" ; if [[ "$VBTsel" -eq 1 ]]; then r_res="1024 768" ; fi
-						printf 'timeout 3\nshowtools shell, gdisk, apple_recovery, windows_recovery, mok_tool, bootorder, firmware, shutdown\nenable_mouse\nalso_scan_dirs +,@/boot\nscanfor internal,external,optical,manual,firmware\nextra_kernel_version_strings linux-hardened,linux-rt-lts,linux-zen,linux-lts,linux-rt,linux\ninclude themes/Blur-theme/theme.conf\nresolution %s\n' "$r_res" >> /mnt/boot/EFI/"$e_fld"/refind.conf
+						printf 'timeout 3\nshowtools shell, gdisk, apple_recovery, windows_recovery, mok_tool, bootorder, firmware, shutdown\nenable_mouse\nalso_scan_dirs +,@/boot\nscanfor internal,external,optical,manual,firmware\nextra_kernel_version_strings linux-hardened,linux-rt-lts,linux-zen,linux-lts,linux-rt,linux\ninclude themes/Blur-theme/theme.conf\nresolution %s\n' "$r_res" >> /mnt/boot/EFI/refind/refind.conf
 						printf '"Boot Standard"\t"%s %s"\n"Boot Terminal"\t"%s %s 3"\n' "$c_flags" "$initrd_flags" "$c_flags" "$initrd_flags" > /mnt/boot/refind_linux.conf
 						;;
 		grub)           if [[ "$FW" -eq 0 ]]; then
@@ -806,10 +777,10 @@ PKGcheck () {
 	archive=(bzip2 cpio gzip xz 7zip tar unrar zip unzip zstd)
 	audio=(pipewire wireplumber) ; if [[ "$os_l" == "void" ]]; then audio+=(alsa-pipewire libjack-pipewire sof-firmware) ; else audio+=(pipewire-pulse pipewire-alsa pipewire-jack sof-firmware) ; fi
 	baselinux=(base-devel) ; if [[ "$os_l" == "void" ]]; then baselinux+=(base-system) ; else baselinux+=(base) ; fi ; if [[ "$os_l" == "artix" ]]; then baselinux+=("${init_sys}") ; fi
-	baseutils=(bash-completion vim nano wget git binutils cryptsetup rsync which) ; if [[ "$os_l" == "void" ]]; then baseutils+=(man-pages) ; else baseutils+=(man-db) ; fi
+	baseutils=(bash-completion vim nano wget git binutils rsync which) ; if [[ "$os_l" == "void" ]]; then baseutils+=(man-pages) ; else baseutils+=(man-db) ; fi
 	bluetooth=(bluez) ; if [[ "$UI" != "Quickshell" ]]; then bluetooth+=(blueman) ; fi
 	if [[ "$os_l" != "void" ]]; then bluetooth+=(bluez-utils bluetui) ; fi ; if [[ "$os_l" == "artix" ]]; then bluetooth+=("bluez-${init_sys}" bluez-cups) ; fi
-	bootloaderutility=(efibootmgr os-prober) ; if [[ "$os_l" != "void" ]]; then bootloaderutility+=(sbsigntools) ; fi
+	bootloaderutility=(efibootmgr) ; if [[ "$os_l" != "void" ]]; then bootloaderutility+=(sbsigntools) ; fi
 	if [[ "$FS" == "btrfs" ]]; then btrfsutility=(snapper btrfs-progs) ; else btrfsutility=() ; fi
 	if [[ "$DE" == "COSMIC" ]]; then desktop=(cosmic xdg-desktop-portal-cosmic)
 	elif [[ "$DE" == "GNOME" ]]; then desktop=(gnome gnome-tweaks xdg-desktop-portal-gnome)
@@ -839,18 +810,26 @@ PKGcheck () {
 	if [[ "$os_l" == "void" ]]; then fonts=(nerd-fonts) ; else fonts=(ttf-jetbrains-mono-nerd) ; fi
 	fs=(dialog mtools parted gptfdisk dosfstools ntfs-3g exfatprogs)
 	if [[ "$FS" == "ext4" ]]; then fs+=(e2fsprogs) ; fi
-	if [[ "$FS" == "btrfs" || "${ADD_FS:-}" == "btrfs" ]]; then fs+=(btrfs-progs) ; fi
+	if [[ "$FS" != "btrfs" && "${ADD_FS:-}" == "btrfs" ]]; then fs+=(btrfs-progs) ; fi
 	if [[ "${CRYPT:-0}" -eq 1 || "$has_add_luks" -eq 1 ]]; then fs+=(cryptsetup) ; fi
 	if [[ "${LVM:-0}" -eq 1 ]]; then fs+=(lvm2) ; fi
 	grub=() ; grubbtrfs=() ; limine=() ; refind=() ; uki=()
 	case "$bl_l" in
-		grub)   grub=(grub) ; if [[ "$FS" == "btrfs" && "$os_l" != "void" ]]; then grubbtrfs=(grub-btrfs) ; fi ;;
+		grub)   grub=(grub os-prober) ; if [[ "$FS" == "btrfs" && "$os_l" != "void" ]]; then grubbtrfs=(grub-btrfs) ; fi ;;
 		limine) limine=(limine) ;;
 		refind) refind=(refind) ;;
 		uki)    uki=(systemd-ukify) ;;
 	esac
-	if [[ "$os_l" == "void" ]]; then hardwareacceleration=(mesa-dri mesa-vaapi) ; if [[ "$CPU_TYPE" == "Intel" || "$CPU_TYPE" == "Both" ]]; then hardwareacceleration+=(intel-video-accel) ; fi
-	else hardwareacceleration=(vkd3d) ; if [[ "$CPU_TYPE" == "Intel" || "$CPU_TYPE" == "Both" ]]; then hardwareacceleration+=(mesa intel-media-driver) ; fi
+	if [[ "$os_l" == "void" ]]; then
+		hardwareacceleration=(mesa-vaapi)
+		if [[ "$HAS_AMD" -eq 0 && "$CPU_TYPE" != "Both" ]]; then hardwareacceleration+=(mesa-dri) ; fi
+		if [[ "$CPU_TYPE" == "Intel" || "$CPU_TYPE" == "Both" ]]; then hardwareacceleration+=(intel-video-accel) ; fi
+	else
+		hardwareacceleration=(vkd3d)
+		if [[ "$CPU_TYPE" == "Intel" || "$CPU_TYPE" == "Both" ]]; then
+			hardwareacceleration+=(intel-media-driver)
+			if [[ "$HAS_AMD" -eq 0 && "$CPU_TYPE" != "Both" ]]; then hardwareacceleration+=(mesa) ; fi
+		fi
 	fi
 	kernel=("${KERNEL}" "${KERNEL}-headers") ; if [[ "$os_l" == "void" ]]; then kernel+=(linux-firmware-network) ; else kernel+=(linux-firmware) ; fi
 	if [[ "$IRF" =~ ^(booster|dracut|mkinitcpio)$ ]]; then kernel+=("$IRF") ; fi
@@ -858,6 +837,7 @@ PKGcheck () {
 	net=(iwd chrony wireless-regdb) ; if [[ "$os_l" == "void" ]]; then net+=(NetworkManager) ; else net+=(networkmanager) ; fi ; if [[ "$os_l" == "artix" ]]; then net+=("iwd-${init_sys}" "chrony-${init_sys}" "networkmanager-${init_sys}") ; fi
 	print=(cups cups-pdf) ; if [[ "$os_l" == "void" ]]; then print+=(avahi cups-filters) ; else print+=(avahi system-config-printer) ; fi ; if [[ "$os_l" == "artix" ]]; then print+=("avahi-${init_sys}" "cups-${init_sys}") ; fi
 	utility=(imv featherpad ffmpeg jq libqalculate fd btop fwupd fastfetch grim slurp wf-recorder wlsunset libnotify wl-clipboard xclip swappy brightnessctl playerctl pavucontrol xorg-xwayland)
+	if [[ "$IS_LAPTOP" -eq 1 || "$UI" == "Quickshell" ]]; then utility+=(upower) ; fi
 	if [[ "$DE" == "Niri" && "$UI" != "Quickshell" ]]; then utility+=(awww) ; fi
 	if [[ "$os_l" != "void" ]]; then utility+=(lact cowfortune pacman-contrib) ; fi
 	if [[ "$os_l" == "artix" && ( "${CRYPT:-0}" -eq 1 || "$has_add_luks" -eq 1 ) ]]; then utility+=("cryptsetup-${init_sys}") ; fi
@@ -907,7 +887,7 @@ UserSetup () {
 	local uhome="/mnt/home/$UN" ucfg="/mnt/home/$UN/.config" os_l="${OS,,}"
 	CR useradd -m -g users -G wheel,video,audio,storage,input,lp,scanner,power,kvm "$UN"
 	if [[ "$os_l" == "void" ]]; then CR usermod -aG _seatd "$UN" ; fi
-	if [[ "${DM,,}" == "quickshell" && -x /mnt/usr/bin/qs-session ]]; then CR /usr/bin/qs-session --switch "$UN" ; rm -f "/mnt/run/qs-session/$UN/unlocked" "/mnt/tmp/qs_unlocked_$UN" ; fi
+	if [[ "${DM,,}" == "quickshell" && -x /mnt/usr/bin/qs-session ]]; then CR /usr/bin/qs-session --switch "$UN" ; rm -f "/mnt/run/qs-session/$UN/unlocked" ; fi
 	sed -i 's/^#\s*\(%wheel ALL=(ALL:ALL) ALL\)/\1/' /mnt/etc/sudoers
 	for u in "$UN" root; do echo "Choose password for: $u" ; while ! CR passwd "$u"; do echo "Error: Try again..." ; done ; done
 	echo "Copying configuration files..."
@@ -988,7 +968,7 @@ UserSetup () {
 			fi
 		done
 		if [[ -f "${SCRIPT_DIR}/Conf_files/Wallpapers/theming" ]]; then install -Dm755 "${SCRIPT_DIR}/Conf_files/Wallpapers/theming" /mnt/usr/bin/theming ; fi
-		rm -f "$ucfg/wallpapers/"{theming,theme-switcher.sh} "$ucfg/quickshell/qs-session" "$ucfg/wallust/wallust" "$ucfg/wallust/templates/colors-niri.conf"
+		rm -f "$ucfg/wallpapers/theming" "$ucfg/quickshell/qs-session" "$ucfg/wallust/wallust"
 		printf '$background = rgb(1e1e2e)\n$foreground = rgb(cdd6f4)\n$color0 = rgb(282a36)\n$color4 = rgb(89b4fa)\n$color5 = rgb(cba6f7)\n$color6 = rgb(94e2d5)\n' > "$ucfg/hypr/colors.conf"
 		if [[ -f "${SCRIPT_DIR}/Conf_files/Hyprlock/hypridle.conf" ]]; then
 			cp "${SCRIPT_DIR}/Conf_files/Hyprlock/hypridle.conf" "$ucfg/hypr/"
@@ -1007,16 +987,9 @@ UserSetup () {
 		if [[ "$VBTsel" -eq 1 ]]; then init_fx="false" ; fi
 
 		if [[ -f "$ucfg/wallust/wallust.toml" ]]; then
-			local w_seds=(
-				-e 's/^[[:space:]]*backend *=.*/backend = "resized"/'
-				-e 's/^[[:space:]]*color_space *=.*/color_space = "lch"/'
-				-e '/^[[:space:]]*threshold *=/d'
-				-e "s/^[[:space:]]*palette *=.*/palette = \"$init_pal\"/"
-				-e '/\[templates\.quickshell\]/,/^$/d' -e '/\[templates\.niri\]/,/^$/d'
-			)
+			local w_seds=( -e "s/^[[:space:]]*palette *=.*/palette = \"$init_pal\"/" )
 			if [[ "$UI" == "Quickshell" ]]; then w_seds+=( -e '/\[templates\.fuzzel\]/,/^$/d' -e '/\[templates\.waybar\]/,/^$/d' ) ; fi
 			sed -i "${w_seds[@]}" "$ucfg/wallust/wallust.toml"
-			printf '\n[templates.quickshell]\ntemplate = "colors-quickshell.json"\ntarget = "~/.config/quickshell/colors.json"\n' >> "$ucfg/wallust/wallust.toml"
 		fi
 		if [[ -f "$ucfg/wallust/templates/colors-quickshell.json" ]]; then sed -i "s|\"uiBlur\": *[a-z]*|\"uiBlur\": $init_fx|" "$ucfg/wallust/templates/colors-quickshell.json" ; fi
 
@@ -1053,7 +1026,7 @@ UserSetup () {
 					fi
 				done
 			fi
-			local qs_env="${va_drv:+LIBVA_DRIVER_NAME=$va_drv }QT_FFMPEG_DECODING_HW_DEVICE_TYPES=vaapi QSG_RHI_BACKEND=opengl QT_LOGGING_RULES=qt.qpa.wayland.textinput=false"
+			local qs_env="QSG_RHI_BACKEND=opengl QT_LOGGING_RULES=qt.qpa.wayland.textinput=false"
 			if [[ "$VBTsel" -eq 1 ]]; then qs_env="QT_FFMPEG_DECODING_HW_DEVICE_TYPES=none QSG_RHI_BACKEND=opengl QSG_RENDER_LOOP=basic QT_LOGGING_RULES=qt.qpa.wayland.textinput=false" ; fi
 			local qs_loop="while :; do env $qs_env quickshell; [[ -f \${XDG_RUNTIME_DIR:-/run/user/\$UID}/qs_lock_active ]] || break; export QS_START_LOCKED=1; sleep 1; done"
 			if [[ -f "$ucfg/hypr/hypridle.conf" ]]; then
@@ -1081,7 +1054,7 @@ UserSetup () {
 		else
 			printf 'auth required pam_unix.so nullok\naccount required pam_unix.so\npassword required pam_unix.so\nsession required pam_unix.so\n' > /mnt/etc/pam.d/hyprlock
 			if [[ -f "$ucfg/hypr/hypridle.conf" ]]; then
-				sed -i "s|loginctl lock-session|pidof hyprlock \|\| hyprlock|g" "$ucfg/hypr/hypridle.conf"
+				sed -i 's#loginctl lock-session#pidof hyprlock || { hyprlock >/dev/null 2>\&1 \& sleep 0.3; }#g' "$ucfg/hypr/hypridle.conf"
 			fi
 			touch "$ucfg/fuzzel/colors.ini" "$ucfg/wallust/colors-waybar.css"
 			if [[ "$DE" == "Hyprland" ]]; then touch "$ucfg/hypr/hyprpaper.conf" ; fi
@@ -1091,18 +1064,17 @@ UserSetup () {
 		if [[ "$VBTsel" -eq 1 ]]; then
 			if [[ "$UI" != "Quickshell" ]]; then
 				sed -i 's/blur_passes = 3/blur_passes = 0/' "$ucfg/hypr/hyprlock.conf"
-				sed -i -E 's/(&&|;|\|\||\)) hyprlock/\1 env -u LIBGL_ALWAYS_SOFTWARE hyprlock/g' "$ucfg/waybar/config.jsonc" "$ucfg/swaync/config.json" "$ucfg/hypr/hypridle.conf"
+				sed -i -E 's/(&&|;|\|\||\)|\{) hyprlock/\1 env -u LIBGL_ALWAYS_SOFTWARE hyprlock/g' "$ucfg/waybar/config.jsonc" "$ucfg/swaync/config.json" "$ucfg/hypr/hypridle.conf"
 				cfg_seds+=( -e 's/spawn "hyprlock"/spawn "env" "-u" "LIBGL_ALWAYS_SOFTWARE" "hyprlock"/g' -e 's/exec, hyprlock/exec, env -u LIBGL_ALWAYS_SOFTWARE hyprlock/g' )
 			fi
 			if [[ "$DE" == "Niri" ]]; then
-				if grep -q "environment *{" "$cfg"; then cfg_seds+=( -e '/environment *{/a\\tLIBGL_ALWAYS_SOFTWARE "1"' ) ; else cfg_appends+='\nenvironment {\n\tLIBGL_ALWAYS_SOFTWARE "1"\n}\n' ; fi
 				cfg_appends+='\noutput "Virtual-1" {\n\tmode "1440x900"\n}\n'
 				if [[ "$VM_TYPE" == "vmware" ]]; then
 					cfg_appends+='\nwindow-rule {\n\tmatch app-id="^Vmware-user$"\n\topen-floating true\n\topen-focused false\n\topacity 0.0\n\tdefault-column-width { fixed 1; }\n\tdefault-window-height { fixed 1; }\n\tdefault-floating-position x=0 y=0 relative-to="bottom-right"\n\tfocus-ring { off; }\n\tshadow { off; }\n}\n'
 				fi
-				cfg_seds+=( -e 's/blur true/blur false/g' )
 			else
 				cfg_seds+=( -e '1i monitor=,1440x900@60,auto,1' )
+				cfg_appends+='\ncursor {\n\tno_hardware_cursors = true\n}\n'
 				if [[ "$VM_TYPE" == "vmware" ]]; then
 					cfg_appends+='\nwindowrule = float on, match:class ^(Vmware-user)$\nwindowrule = no_focus on, match:class ^(Vmware-user)$\nwindowrule = opacity 0.0, match:class ^(Vmware-user)$\nwindowrule = size 1 1, match:class ^(Vmware-user)$\n'
 				fi
@@ -1140,7 +1112,7 @@ UserSetup () {
 	fi
 	rm -f /mnt/etc/sudoers.d/99-installer-temp
 	if [[ "$VBTsel" -eq 1 ]]; then
-		printf 'WLR_NO_HARDWARE_CURSORS=1\nWLR_RENDERER_ALLOW_SOFTWARE=1\nLIBGL_ALWAYS_SOFTWARE=1\nKITTY_DISABLE_WAYLAND=1\nQT_QPA_PLATFORMTHEME=qt6ct\n' >> /mnt/etc/environment
+		printf 'LIBGL_ALWAYS_SOFTWARE=1\nKITTY_DISABLE_WAYLAND=1\nQT_QPA_PLATFORMTHEME=qt6ct\n' >> /mnt/etc/environment
 	else
 		printf 'MOZ_ENABLE_WAYLAND=1\nQT_QPA_PLATFORM="wayland;xcb"\nQT_QPA_PLATFORMTHEME=qt6ct\nGDK_BACKEND="wayland,x11"\nSDL_VIDEODRIVER=wayland\nELECTRON_OZONE_PLATFORM_HINT=auto\nQT_FFMPEG_DECODING_HW_DEVICE_TYPES=vaapi\n' >> /mnt/etc/environment
 		if [[ -n "$va_drv" ]]; then printf 'LIBVA_DRIVER_NAME=%s\n' "$va_drv" >> /mnt/etc/environment ; fi
