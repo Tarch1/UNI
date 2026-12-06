@@ -1074,12 +1074,13 @@ UserSetup () {
 				cfg_seds+=( -e 's/spawn "hyprlock"/spawn "env" "-u" "LIBGL_ALWAYS_SOFTWARE" "hyprlock"/g' -e 's/exec, hyprlock/exec, env -u LIBGL_ALWAYS_SOFTWARE hyprlock/g' )
 			fi
 			if [[ "$DE" == "Niri" ]]; then
+				cfg_seds+=( -e 's|blur true // qs-blur|blur false // qs-blur|g' -e 's|off // qs-shadow|on // qs-shadow|g' )
 				cfg_appends+='\noutput "Virtual-1" {\n\tmode "1440x900"\n}\n'
 				if [[ "$VM_TYPE" == "vmware" ]]; then
 					cfg_appends+='\nwindow-rule {\n\tmatch app-id="^Vmware-user$"\n\topen-floating true\n\topen-focused false\n\topacity 0.0\n\tdefault-column-width { fixed 1; }\n\tdefault-window-height { fixed 1; }\n\tdefault-floating-position x=0 y=0 relative-to="bottom-right"\n\tfocus-ring { off; }\n\tshadow { off; }\n}\n'
 				fi
 			else
-				cfg_seds+=( -e '1i monitor=,1440x900@60,auto,1' )
+				cfg_seds+=( -e '1i monitor=,1440x900@60,auto,1' -e 's|^\$blurEnabled = true|\$blurEnabled = false|' )
 				cfg_appends+='\ncursor {\n\tno_hardware_cursors = true\n}\n'
 				if [[ "$VM_TYPE" == "vmware" ]]; then
 					cfg_appends+='\nwindowrule = float on, match:class ^(Vmware-user)$\nwindowrule = no_focus on, match:class ^(Vmware-user)$\nwindowrule = opacity 0.0, match:class ^(Vmware-user)$\nwindowrule = size 1 1, match:class ^(Vmware-user)$\n'
