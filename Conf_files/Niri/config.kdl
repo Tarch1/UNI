@@ -137,11 +137,36 @@ window-rule {
 }
 
 layer-rule {
-	match namespace="^(waybar|swaync-notification-window)$"
+	match namespace="^waybar$"
 	place-within-backdrop false
+	geometry-corner-radius 20
 	background-effect {
 		blur true // qs-blur
 		xray false
+	}
+	shadow {
+		off // qs-shadow
+		softness 16
+		spread 1
+		offset x=0 y=4
+		color "#00000070"
+	}
+}
+
+layer-rule {
+	match namespace="^swaync-notification-window$"
+	place-within-backdrop false
+	geometry-corner-radius 16
+	background-effect {
+		blur true // qs-blur
+		xray false
+	}
+	shadow {
+		off // qs-shadow
+		softness 16
+		spread 1
+		offset x=0 y=4
+		color "#00000070"
 	}
 }
 
