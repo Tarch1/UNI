@@ -1658,7 +1658,7 @@ ShellRoot {
 						QsChip { visible: root.sysSubmenu === "rec"; anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter } implicitHeight: 24; fontSize: 11; solidAccent: true; bgCol: root.isRecording ? root.color1 : root.color4; textCol: root.bg; text: root.isRecording ? "󰓛 Stop" : "󰻂 Start"; onChipClicked: root.toggleRecording() }
 						QsChip { visible: root.sysSubmenu === "power"; anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter } implicitHeight: 24; fontSize: 11; solidAccent: true; bgCol: root.color1; textCol: root.bg; text: "󰐥 Poweroff"; onChipClicked: root.execPower("poweroff") }
 					}
-
+				}
 				// App Launcher View
 				ListView {
 					id: appListView; visible: centerPill.isLauncherOpen; anchors { top: topPillBar.bottom; bottom: parent.bottom; left: parent.left; right: parent.right; margins: 10; topMargin: 6 }
