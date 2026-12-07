@@ -1008,8 +1008,8 @@ UserSetup () {
 
 		local cfg_seds=() cfg_starts=() qs_flags=() cfg_appends=""
 		if [[ "$IS_LAPTOP" -eq 0 ]]; then
-			if [[ "$DE" == "Niri" ]]; then cfg_seds+=( -e '/repeat-delay/i \\t\tnumlock' )
-			else cfg_seds+=( -e '/kb_layout/a \\tnumlock_by_default = true' ) ; fi
+			if [[ "$DE" == "Niri" ]]; then cfg_seds+=( -e '/^[[:space:]]*repeat-delay[[:space:]]/i \\t\tnumlock' )
+			else cfg_seds+=( -e '/^[[:space:]]*kb_layout[[:space:]]*=/a \\tnumlock_by_default = true' ) ; fi
 		fi
 
 		if [[ "$UI" == "Quickshell" ]]; then
