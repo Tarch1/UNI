@@ -1,18 +1,31 @@
 // ============================================================================
 // USER CONFIGURATION & TUNING VARIABLES (NIRI)
 // ============================================================================
-// 1. Default Window Width:
-//    Options: proportion 1.0 (Full width) | proportion 0.5 (Half width)
+// 1. Default Window Width & Alignment (layout {}):
+//    default-column-width: proportion 1.0 (Full) | proportion 0.5 (Half) | proportion 0.66667 | fixed 1280
+//    center-focused-column: "never" | "always" | "on-overflow"
 // 2. Preset Column Widths (cycled with Super + X):
-//    Options: proportion 0.5, proportion 0.66667, proportion 1.0
-// 3. Window Gaps & Focus Ring:
+//    Options: proportion 0.33333, proportion 0.5, proportion 0.66667, proportion 1.0
+// 3. Gaps, Corners & Focus Ring:
 //    gaps: 8 (Compact) | 16 (Standard) | 24 (Wide)
-//    focus-ring width: 1 - 4 pixels
-// 4. Animations:
-//    workspace-switch: spring damping-ratio=0.15 stiffness=1000 epsilon=0.0001
-//    window-open: duration-ms 150, curve "ease-out-expo" | "ease-out-cubic" | "linear"
+//    geometry-corner-radius: 0 (Sharp) - 16 (Rounded) | focus-ring width: 1 - 4 px
+//    (focus-ring active/inactive colors are auto-updated by `theming`)
+// 4. Blur, Opacity & Shadows (toggled live via Quickshell UI Blur):
+//    blur {}: passes 1 - 6 | offset 2 - 10 | noise 0.0 - 0.05 | saturation 1.0 - 1.5
+//    opacity (pcmanfm-qt / featherpad): 0.75 - 0.95 (kitty uses kitty.conf background_opacity)
+//    shadow {} (active when UI Blur is Off): softness 10 - 30 | spread 0 - 6 | offset x=0 y=4 | color "#00000070"
+//    NOTE: keep `// qs-blur` and `// qs-shadow` markers intact for Quickshell hot-reload.
+// 5. Animations (animations {}):
+//    Global: add `off` to disable all, or `slowdown <0.5 - 2.0>` (0.5 = 2x faster, 2.0 = 2x slower)
+//    Spring: spring damping-ratio=<0.1-1.0> stiffness=<200-1500> epsilon=0.0001
+//            (damping-ratio: 0.15 = bouncy, 0.75-0.85 = smooth, 1.0 = no bounce; higher stiffness = faster)
+//    Easing: duration-ms <80-300> curve "linear" | "ease-out-quad" | "ease-out-cubic" | "ease-out-expo"
+//    Blocks: workspace-switch | window-open | window-close | horizontal-view-movement
+//            window-movement | window-resize | overview-open-close | screenshot-ui-open
+// 6. Input (input {}):
+//    xkb layout: "it" | "us" | "de" | ... | repeat-delay (ms) / repeat-rate (Hz)
+//    focus-follows-mouse: max-scroll-amount="0%" (disable auto-scroll on hover)
 // ============================================================================
-
 prefer-no-csd
 
 input {
