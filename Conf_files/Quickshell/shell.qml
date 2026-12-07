@@ -778,6 +778,7 @@ ShellRoot {
 	}
 	function setMonitor(mon, mode, scale) {
 		if (!mon || !mon.name) return
+		lastDispRaw = ""
 		runAndPoll(isHyprland ? ("hyprctl keyword monitor " + mon.name + "," + (mode || mon.curMode) + ",auto," + (scale || mon.scale)) : ("niri msg output " + shQuote(mon.name) + (mode ? (" mode " + mode) : (" scale " + scale))))
 		displayPollTimer.restart()
 		scheduleWallRefresh()
@@ -890,7 +891,7 @@ ShellRoot {
 	Timer { id: wallSwitchTimeout; interval: 10000; onTriggered: root.wallSwitching = false }
 	Timer { id: brightApplyTimer; interval: 45; repeat: false; onTriggered: { if (root.brightnessPct !== root.lastSentBright) { root.lastSentBright = root.brightnessPct; root.runCmd("brightnessctl s " + root.brightnessPct + "%") } } }
 	Timer { id: nightLightApplyTimer; interval: 80; repeat: false; onTriggered: root.applyNightLight() }
-	Timer { id: displayPollTimer; interval: 350; repeat: false; onTriggered: { if (root.sysSubmenu === "display") subPoll.running = true } }
+	Timer { id: displayPollTimer; interval: 800; repeat: false; onTriggered: { if (root.sysSubmenu === "display") subPoll.running = true } }
 	Process {
 		id: btActionProc
 		property string targetMac: ""
@@ -1467,7 +1468,7 @@ ShellRoot {
 			required property var modelData
 			property int pad: (root.isHyprland && !root.blurActive) ? 10 : 0
 			property int scrW: modelData ? modelData.width : 1920
-			property bool panelExpanded: root.centerMode !== "none" || centerPill.isHoverPreview || leftPill.showMediaCard
+			property bool panelExpanded: root.centerMode !== "none"
 			property bool isFocusTarget: root.activeScreen !== null ? (modelData === root.activeScreen) : (modelData === Quickshell.screens[0])
 			function grabKeyboardNow() {
 				if (!isFocusTarget) return
@@ -1515,58 +1516,56 @@ ShellRoot {
 					property bool showMediaCard: hasMedia && !root.wsExpanded && leftHover.hovered
 					property bool showMediaCompact: hasMedia && !root.wsExpanded && !leftHover.hovered
 					width: showMediaCard ? 330 : (showWsStrip ? (wsRow.implicitWidth + 16) : 40); height: showMediaCard ? 150 : 40; radius: 20
-				color: root.withAlpha(root.bg, root.panelAlpha); border.width: showMediaCard ? 2 : (showMediaCompact ? 0 : (leftHover.hovered ? 1.5 : 1)); border.color: (showMediaCard || leftHover.hovered) ? root.color4 : root.withAlpha(root.color4, 0.6); clip: true
-				Behavior on width { NumberAnimation { duration: root.animMs; easing.type: root.cfgIslandEasing } }
-				Behavior on height { NumberAnimation { duration: root.animMs; easing.type: root.cfgIslandEasing } }
-				HoverHandler { id: leftHover; onHoveredChanged: root.mediaCardOpen = hovered && leftPill.hasMedia && !root.wsExpanded }
-				MouseArea { anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton; onWheel: wheel => { root.wsExpanded = true; wsCollapseTimer.restart(); root.focusWorkspace(Math.max(1, root.lastActiveWs + (wheel.angleDelta.y > 0 ? -1 : 1))) } }
-				QsText { anchors.centerIn: parent; visible: !leftPill.showWsStrip && !leftPill.hasMedia; text: root.lastActiveWs.toString(); color: root.color4; font.pixelSize: 14; font.bold: true }
-				Item {
-					anchors.fill: parent; visible: leftPill.showMediaCompact
-					QsRing { anchors.fill: parent; pct: root.mediaProg; strokeCol: root.color4 }
-					QsAlbumArt { anchors.centerIn: parent; boxSize: 26; radius: 13; iconSize: 13 }
-				}
-				RowLayout {
-					id: wsRow; anchors.centerIn: parent; visible: leftPill.showWsStrip; spacing: 6
-					Repeater {
-						model: root.workspacesList
-						Rectangle {
-							required property var modelData
-							property color wsAccent: modelData.occupied ? root.color2 : root.color4
-							implicitWidth: 26; implicitHeight: 26; radius: 8
-							color: modelData.active ? root.color4 : (wsMouse.containsMouse ? wsAccent : (modelData.occupied ? root.withAlpha(root.color2, 0.25) : root.subtleFill))
-							border.width: modelData.occupied && !modelData.active ? 1 : 0; border.color: root.color2
-							Behavior on color { ColorAnimation { duration: 90 } }
-							QsText { anchors.centerIn: parent; text: modelData.idx.toString(); color: (modelData.active || wsMouse.containsMouse) ? root.bg : (modelData.occupied ? root.color2 : root.color8); font.bold: true; Behavior on color { ColorAnimation { duration: 90 } } }
-							MouseArea { id: wsMouse; anchors.fill: parent; hoverEnabled: true; onClicked: root.focusWorkspace(modelData.idx) }
-						}
+					color: root.withAlpha(root.bg, root.panelAlpha); border.width: showMediaCard ? 2 : (showMediaCompact ? 0 : (leftHover.hovered ? 1.5 : 1)); border.color: (showMediaCard || leftHover.hovered) ? root.color4 : root.withAlpha(root.color4, 0.6); clip: true
+					HoverHandler { id: leftHover; onHoveredChanged: root.mediaCardOpen = hovered && leftPill.hasMedia && !root.wsExpanded }
+					MouseArea { anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton; onWheel: wheel => { root.wsExpanded = true; wsCollapseTimer.restart(); root.focusWorkspace(Math.max(1, root.lastActiveWs + (wheel.angleDelta.y > 0 ? -1 : 1))) } }
+					QsText { anchors.centerIn: parent; visible: !leftPill.showWsStrip && !leftPill.hasMedia; text: root.lastActiveWs.toString(); color: root.color4; font.pixelSize: 14; font.bold: true }
+					Item {
+						anchors.fill: parent; visible: leftPill.showMediaCompact
+						QsRing { anchors.fill: parent; pct: root.mediaProg; strokeCol: root.color4 }
+						QsAlbumArt { anchors.centerIn: parent; boxSize: 26; radius: 13; iconSize: 13 }
 					}
-				}
-				ColumnLayout {
-					anchors.fill: parent; anchors.margins: 10; visible: leftPill.showMediaCard; spacing: 8
 					RowLayout {
-						Layout.fillWidth: true; spacing: 10
-						QsAlbumArt { boxSize: 64; radius: 12; iconSize: 26 }
-						ColumnLayout {
-							Layout.fillWidth: true; spacing: 2
-							QsText { text: (root.activePlayer && root.activePlayer.trackTitle) ? root.activePlayer.trackTitle : "Media Playing"; font.pixelSize: 14; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
-							QsText { text: (root.activePlayer && root.activePlayer.trackArtist) ? root.activePlayer.trackArtist : "Unknown Artist"; color: root.withAlpha(root.fg, 0.8); elide: Text.ElideRight; Layout.fillWidth: true }
-							QsText { text: (root.activePlayer && root.activePlayer.identity) ? root.activePlayer.identity : "Player"; color: root.color8; font.pixelSize: 11; elide: Text.ElideRight; Layout.fillWidth: true }
+						id: wsRow; anchors.centerIn: parent; visible: leftPill.showWsStrip; spacing: 6
+						Repeater {
+							model: root.workspacesList
+							Rectangle {
+								required property var modelData
+								property color wsAccent: modelData.occupied ? root.color2 : root.color4
+								implicitWidth: 26; implicitHeight: 26; radius: 8
+								color: modelData.active ? root.color4 : (wsMouse.containsMouse ? wsAccent : (modelData.occupied ? root.withAlpha(root.color2, 0.25) : root.subtleFill))
+								border.width: modelData.occupied && !modelData.active ? 1 : 0; border.color: root.color2
+								Behavior on color { ColorAnimation { duration: 90 } }
+								QsText { anchors.centerIn: parent; text: modelData.idx.toString(); color: (modelData.active || wsMouse.containsMouse) ? root.bg : (modelData.occupied ? root.color2 : root.color8); font.bold: true; Behavior on color { ColorAnimation { duration: 90 } } }
+								MouseArea { id: wsMouse; anchors.fill: parent; hoverEnabled: true; onClicked: root.focusWorkspace(modelData.idx) }
+							}
 						}
 					}
 					ColumnLayout {
-						Layout.fillWidth: true; spacing: 3
-						Rectangle { Layout.fillWidth: true; implicitHeight: 5; radius: 3; color: root.subtleFillHover; Rectangle { width: parent.width * root.mediaProg; height: parent.height; radius: 3; color: root.color6 } }
+						anchors.fill: parent; anchors.margins: 10; visible: leftPill.showMediaCard; spacing: 8
 						RowLayout {
-							Layout.fillWidth: true
-							QsText { text: root.activePlayer ? root.formatSec(root.activePlayer.position) : "0:00"; color: root.color8; font.pixelSize: 10 }
-							Item { Layout.fillWidth: true }
-							QsText { text: (root.activePlayer && root.activePlayer.length > 0) ? root.formatSec(root.activePlayer.length) : ""; color: root.color8; font.pixelSize: 10 }
+							Layout.fillWidth: true; spacing: 10
+							QsAlbumArt { boxSize: 64; radius: 12; iconSize: 26 }
+							ColumnLayout {
+								Layout.fillWidth: true; spacing: 2
+								QsText { text: (root.activePlayer && root.activePlayer.trackTitle) ? root.activePlayer.trackTitle : "Media Playing"; font.pixelSize: 14; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
+								QsText { text: (root.activePlayer && root.activePlayer.trackArtist) ? root.activePlayer.trackArtist : "Unknown Artist"; color: root.withAlpha(root.fg, 0.8); elide: Text.ElideRight; Layout.fillWidth: true }
+								QsText { text: (root.activePlayer && root.activePlayer.identity) ? root.activePlayer.identity : "Player"; color: root.color8; font.pixelSize: 11; elide: Text.ElideRight; Layout.fillWidth: true }
+							}
 						}
+						ColumnLayout {
+							Layout.fillWidth: true; spacing: 3
+							Rectangle { Layout.fillWidth: true; implicitHeight: 5; radius: 3; color: root.subtleFillHover; Rectangle { width: parent.width * root.mediaProg; height: parent.height; radius: 3; color: root.color6 } }
+							RowLayout {
+								Layout.fillWidth: true
+								QsText { text: root.activePlayer ? root.formatSec(root.activePlayer.position) : "0:00"; color: root.color8; font.pixelSize: 10 }
+								Item { Layout.fillWidth: true }
+								QsText { text: (root.activePlayer && root.activePlayer.length > 0) ? root.formatSec(root.activePlayer.length) : ""; color: root.color8; font.pixelSize: 10 }
+							}
+						}
+						QsMediaControls { Layout.alignment: Qt.AlignHCenter }
 					}
-					QsMediaControls { Layout.alignment: Qt.AlignHCenter }
 				}
-			}
 			}
 
 			// --- Center Pill Window (Clock, Launcher, Calendar, Overview & Control Center) ---
@@ -1593,8 +1592,6 @@ ShellRoot {
 				radius: 20; color: root.withAlpha(root.bg, root.panelAlpha); clip: true
 				border.width: (isCalOpen || isSysOpen || isLauncherOpen || isOverviewOpen) ? 2 : (isHoverPreview || centerHover.hovered ? 1.5 : 1)
 				border.color: (isCalOpen || isSysOpen || isLauncherOpen || isOverviewOpen || isHoverPreview || centerHover.hovered) ? root.color4 : root.withAlpha(root.color4, 0.6)
-				Behavior on width { NumberAnimation { duration: root.animMs; easing.type: root.cfgIslandEasing } }
-				Behavior on height { NumberAnimation { duration: root.animMs; easing.type: root.cfgIslandEasing } }
 				HoverHandler {
 					id: centerHover
 					onHoveredChanged: {
@@ -2124,27 +2121,27 @@ ShellRoot {
 												}
 												MouseArea { id: resHdrMouse; anchors.fill: parent; hoverEnabled: true; onClicked: root.expandedResMon = (root.expandedResMon === monCard.modelData.name ? "" : monCard.modelData.name) }
 											}
-											ListView {
-												visible: root.expandedResMon === monCard.modelData.name; Layout.fillWidth: true
-												implicitHeight: Math.min(180, Math.max(30, monCard.modelData.modes.length * 34 - 4)); interactive: contentHeight > height; clip: true; spacing: 4; boundsBehavior: Flickable.StopAtBounds
-												model: visible ? monCard.modelData.modes : []
-												delegate: Rectangle {
-													id: modeRow; required property string modelData; property bool isCurrent: modelData === monCard.modelData.curMode
-													width: ListView.view.width; height: 30; radius: 8
-													color: modeMouse.containsMouse ? root.color4 : (isCurrent ? root.withAlpha(root.color4, 0.25) : root.subtleFill)
-													border.width: isCurrent && !modeMouse.containsMouse ? 1 : 0; border.color: root.color4
-													Behavior on color { ColorAnimation { duration: 90 } }
-													RowLayout {
-														anchors.fill: parent; anchors.margins: 6
-														QsText { text: root.fmtMode(modeRow.modelData); color: modeMouse.containsMouse ? root.bg : (modeRow.isCurrent ? root.color4 : root.fg); font.pixelSize: 11; font.bold: modeRow.isCurrent || modeMouse.containsMouse; Layout.fillWidth: true; Behavior on color { ColorAnimation { duration: 90 } } }
-														QsText { visible: modeRow.isCurrent; text: "Active"; color: modeMouse.containsMouse ? root.bg : root.color2; font.pixelSize: 10; font.bold: true }
-													}
-													MouseArea {
-														id: modeMouse; anchors.fill: parent; hoverEnabled: true
-														onClicked: {
-															let mon = monCard.modelData, chosen = modeRow.modelData
-															root.expandedResMon = ""
-															root.setMonitor(mon, chosen, "")
+											QsScrollCol {
+												visible: root.expandedResMon === monCard.modelData.name; maxHeight: 180; spacing: 4
+												Repeater {
+													model: monCard.modelData.modes
+													Rectangle {
+														id: modeRow; required property string modelData; property bool isCurrent: modelData === monCard.modelData.curMode
+														Layout.fillWidth: true; implicitHeight: 30; radius: 8
+														color: modeMouse.containsMouse ? root.color4 : (isCurrent ? root.withAlpha(root.color4, 0.25) : root.subtleFill)
+														border.width: isCurrent && !modeMouse.containsMouse ? 1 : 0; border.color: root.color4
+														Behavior on color { ColorAnimation { duration: 90 } }
+														RowLayout {
+															anchors.fill: parent; anchors.margins: 6
+															QsText { text: root.fmtMode(modeRow.modelData); color: modeMouse.containsMouse ? root.bg : (modeRow.isCurrent ? root.color4 : root.fg); font.pixelSize: 11; font.bold: modeRow.isCurrent || modeMouse.containsMouse; Layout.fillWidth: true; Behavior on color { ColorAnimation { duration: 90 } } }
+															QsText { visible: modeRow.isCurrent; text: "Active"; color: modeMouse.containsMouse ? root.bg : root.color2; font.pixelSize: 10; font.bold: true }
+														}
+														MouseArea {
+															id: modeMouse; anchors.fill: parent; hoverEnabled: true
+															onClicked: {
+																root.setMonitor(monCard.modelData, modeRow.modelData, "")
+																root.expandedResMon = ""
+															}
 														}
 													}
 												}
