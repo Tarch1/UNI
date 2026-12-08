@@ -1477,7 +1477,7 @@ ShellRoot {
 				else if (root.weatherLocPrompt) locInlineInput.focusInput()
 				else if (root.eventInputActive) eventAddInput.forceActiveFocus()
 			}
-			property bool anyPillHovered: leftHover.hovered || centerHover.hovered || rightHover.hovered
+			property bool anyPillHovered: leftHover.hovered || leftPill.hoverLatched || centerHover.hovered || rightHover.hovered
 			onAnyPillHoveredChanged: {
 				if (anyPillHovered) { root.activeScreen = modelData; autoCloseTimer.stop(); previewHideTimer.stop() }
 				else {
@@ -1489,6 +1489,7 @@ ShellRoot {
 			Timer { id: focusTimer1; interval: 30; repeat: false; onTriggered: islandWin.grabKeyboardNow() }
 			Timer { id: hoverPreviewTimer; interval: 90; repeat: false; onTriggered: { if (centerHover.hovered && root.centerMode === "none") centerPill.hoverPreviewReady = true } }
 			Timer { id: previewHideTimer; interval: 180; repeat: false; onTriggered: { if (!islandWin.anyPillHovered) centerPill.hoverPreviewReady = false } }
+			Timer { id: leftHideTimer; interval: 220; repeat: false; onTriggered: { if (!leftHover.hovered) leftPill.hoverLatched = false } }
 			Connections {
 				target: root
 				function onCenterModeChanged() { centerPill.hoverPreviewReady = false; hoverPreviewTimer.stop(); if (root.centerMode === "launcher") { launcherSearchInput.text = ""; focusTimer1.restart() } }
@@ -1511,13 +1512,15 @@ ShellRoot {
 				QsShadow { target: leftPill; targetRadius: leftPill.radius }
 				Rectangle {
 					id: leftPill; anchors.centerIn: parent
+					property bool hoverLatched: false
 					property bool hasMedia: root.activePlayer !== null
-					property bool showWsStrip: root.wsExpanded || (!hasMedia && leftHover.hovered)
-					property bool showMediaCard: hasMedia && !root.wsExpanded && leftHover.hovered
-					property bool showMediaCompact: hasMedia && !root.wsExpanded && !leftHover.hovered
+					property bool showWsStrip: root.wsExpanded || (!hasMedia && hoverLatched)
+					property bool showMediaCard: hasMedia && !root.wsExpanded && hoverLatched
+					property bool showMediaCompact: hasMedia && !root.wsExpanded && !hoverLatched
+					onShowMediaCardChanged: root.mediaCardOpen = showMediaCard
 					width: showMediaCard ? 330 : (showWsStrip ? (wsRow.implicitWidth + 16) : 40); height: showMediaCard ? 150 : 40; radius: 20
-					color: root.withAlpha(root.bg, root.panelAlpha); border.width: showMediaCard ? 2 : (showMediaCompact ? 0 : (leftHover.hovered ? 1.5 : 1)); border.color: (showMediaCard || leftHover.hovered) ? root.color4 : root.withAlpha(root.color4, 0.6); clip: true
-					HoverHandler { id: leftHover; onHoveredChanged: root.mediaCardOpen = hovered && leftPill.hasMedia && !root.wsExpanded }
+					color: root.withAlpha(root.bg, root.panelAlpha); border.width: showMediaCard ? 2 : (showMediaCompact ? 0 : (hoverLatched ? 1.5 : 1)); border.color: (showMediaCard || hoverLatched) ? root.color4 : root.withAlpha(root.color4, 0.6); clip: true
+					HoverHandler { id: leftHover; onHoveredChanged: { if (hovered) { leftHideTimer.stop(); leftPill.hoverLatched = true } else leftHideTimer.restart() } }
 					MouseArea { anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton; onWheel: wheel => { root.wsExpanded = true; wsCollapseTimer.restart(); root.focusWorkspace(Math.max(1, root.lastActiveWs + (wheel.angleDelta.y > 0 ? -1 : 1))) } }
 					QsText { anchors.centerIn: parent; visible: !leftPill.showWsStrip && !leftPill.hasMedia; text: root.lastActiveWs.toString(); color: root.color4; font.pixelSize: 14; font.bold: true }
 					Item {
