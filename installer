@@ -35,6 +35,15 @@ create_init_service () {
 			printf 'type = process\ncommand = %s\nrestart = true\n' "$bin" > "/mnt/etc/dinit.d/$name"
 		fi
 		Services+=( "$name" )
+	elif [[ "$os_l:$init_sys" == "artix:s6" ]]; then
+		if [[ ! -d "/mnt/etc/s6/sv/${name}-srv" ]]; then
+			mkdir -p "/mnt/etc/s6/sv/${name}-srv/dependencies.d"
+			printf 'longrun\n' > "/mnt/etc/s6/sv/${name}-srv/type"
+			printf '#!/bin/sh\nexec %s\n' "$bin" > "/mnt/etc/s6/sv/${name}-srv/run"
+			chmod +x "/mnt/etc/s6/sv/${name}-srv/run"
+			touch "/mnt/etc/s6/sv/${name}-srv/dependencies.d/base"
+		fi
+		Services+=( "$name" )
 	fi
 }
 luks_open_new () {
@@ -607,15 +616,17 @@ ServiceSetup () {
 	if [[ -f "${SCRIPT_DIR}/Conf_files/Environment/10-hybrid-gpu" ]]; then install -Dm644 "${SCRIPT_DIR}/Conf_files/Environment/10-hybrid-gpu" /mnt/etc/profile.d/10-hybrid-gpu.sh ; fi
 	if [[ -f "${SCRIPT_DIR}/Conf_files/Environment/dgpu-run" ]]; then install -Dm755 "${SCRIPT_DIR}/Conf_files/Environment/dgpu-run" /mnt/usr/local/bin/dgpu-run ; fi
 
+	local logind_dir="/mnt/etc/elogind"
+	if [[ "$init_sys" == "systemd" ]]; then logind_dir="/mnt/etc/systemd" ; fi
 	if [[ "${HIB:-0}" -eq 1 && "${HIB_DELAY:-0}" -gt 0 ]]; then
-		local logind_dir="/mnt/etc/elogind"
-		if [[ "$init_sys" == "systemd" ]]; then logind_dir="/mnt/etc/systemd" ; fi
 		mkdir -p "${logind_dir}/sleep.conf.d"
 		printf '[Sleep]\nAllowSuspend=yes\nAllowHibernation=yes\nAllowSuspendThenHibernate=yes\nHibernateDelaySec=%smin\nHibernateOnACPower=no\n' "$HIB_DELAY" > "${logind_dir}/sleep.conf.d/10-installer-hibernate.conf"
-		if [[ "$IS_LAPTOP" -eq 1 ]]; then
-			mkdir -p "${logind_dir}/logind.conf.d"
-			printf '[Login]\nHandleLidSwitch=suspend-then-hibernate\nHandleLidSwitchExternalPower=suspend\nHandleLidSwitchDocked=ignore\n' > "${logind_dir}/logind.conf.d/10-installer-lid.conf"
-		fi
+	fi
+	if [[ "$IS_LAPTOP" -eq 1 ]]; then
+		local lid_bat="suspend"
+		if [[ "${HIB:-0}" -eq 1 && "${HIB_DELAY:-0}" -gt 0 ]]; then lid_bat="suspend-then-hibernate" ; fi
+		mkdir -p "${logind_dir}/logind.conf.d"
+		printf '[Login]\nHandleLidSwitch=%s\nHandleLidSwitchExternalPower=suspend\nHandleLidSwitchDocked=ignore\n' "$lid_bat" > "${logind_dir}/logind.conf.d/10-installer-lid.conf"
 	fi
 
 	if [[ "${ZRAM:-0}" -eq 1 && "${ZRAM_DIM:-0}" -gt 0 ]]; then
@@ -643,7 +654,7 @@ ServiceSetup () {
 
 		install -Dm755 "${SCRIPT_DIR}/Conf_files/Quickshell/qs-session" /mnt/usr/bin/qs-session
 		sed -i -e "s|__USER__|${UN}|g" -e "s|__WM_CMD__|${dbus_wrap}${wm_exec}|g" /mnt/usr/bin/qs-session
-		printf '%%users ALL=(root) NOPASSWD: /usr/bin/qs-session --switch *, /usr/bin/poweroff, /usr/bin/reboot, /usr/bin/zzz, /usr/bin/ZZZ, /sbin/poweroff, /sbin/reboot, /sbin/zzz, /sbin/ZZZ\n' > /mnt/etc/sudoers.d/90-qs-switch ; chmod 440 /mnt/etc/sudoers.d/90-qs-switch
+		printf '%%users ALL=(root) NOPASSWD: /usr/bin/qs-session --switch *, /usr/bin/qs-session --power *, /usr/bin/poweroff, /usr/bin/reboot, /usr/bin/zzz, /usr/bin/ZZZ, /sbin/poweroff, /sbin/reboot, /sbin/zzz, /sbin/ZZZ\n' > /mnt/etc/sudoers.d/90-qs-switch ; chmod 440 /mnt/etc/sudoers.d/90-qs-switch
 
 		if [[ "$dm_l" == "quickshell" ]]; then
 			if ! grep -q "qs-session --locked" /mnt/etc/profile 2>/dev/null; then
@@ -897,7 +908,7 @@ UserSetup () {
 	sed -i 's/^#\s*\(%wheel ALL=(ALL:ALL) ALL\)/\1/' /mnt/etc/sudoers
 	for u in "$UN" root; do echo "Choose password for: $u" ; while ! CR passwd "$u"; do echo "Error: Try again..." ; done ; done
 	echo "Copying configuration files..."
-	mkdir -p "$ucfg"/{kitty,swappy,pcmanfm-qt/default,featherpad,qt6ct/colors} "$uhome"/{Pictures/Screenshots,Videos/Recordings}
+	mkdir -p "$ucfg"/{kitty,swappy,pcmanfm-qt/default,featherpad,qt6ct/{colors,qss}} "$uhome"/{Pictures/Screenshots,Videos/Recordings}
 	if [[ "$os_l" == "void" ]]; then
 		if [[ -f "${SCRIPT_DIR}/Conf_files/bashrc" ]]; then cp "${SCRIPT_DIR}/Conf_files/bashrc" "$uhome/.bashrc" ; fi
 	else
@@ -920,7 +931,7 @@ UserSetup () {
 	fi
 	if [[ -f "${SCRIPT_DIR}/Conf_files/kitty.conf" ]]; then
 		cp "${SCRIPT_DIR}/Conf_files/kitty.conf" "$ucfg/kitty/"
-		if ! grep -q "^hide_window_decorations" "$ucfg/kitty/kitty.conf"; then printf '\nhide_window_decorations yes\nbackground_opacity 0.85\n' >> "$ucfg/kitty/kitty.conf" ; fi
+		if ! grep -q "^hide_window_decorations" "$ucfg/kitty/kitty.conf"; then printf '\nhide_window_decorations yes\nbackground_opacity 0.80\n' >> "$ucfg/kitty/kitty.conf" ; fi
 		touch "$ucfg/kitty/colors.conf"
 	fi
 	local qt_act="#ffcdd6f4, #ff282a36, #ff282a36, #ff282a36, #ff1e1e2e, #ff282a36, #ffcdd6f4, #ffcdd6f4, #ffcdd6f4, #ff1e1e2e, #ff282a36, #ff1e1e2e, #ff89b4fa, #ff1e1e2e, #ff89b4fa, #ffcba6f7, #ff282a36, #ffcdd6f4, #ff282a36, #ffcdd6f4, #80cdd6f4"
@@ -928,7 +939,8 @@ UserSetup () {
 	printf '[System]\nIconThemeName=Papirus-Dark\nFallbackIconThemeName=AdwaitaLegacy\nUseFallbackIconTheme=true\n\n[Window]\nSidePaneMode=places\nAlwaysShowTabs=true\n' > "$ucfg/pcmanfm-qt/default/settings.conf"
 	printf '[text]\ndarkColorScheme=true\ndarkBgColorValue=30\nlightBgColorValue=222\nfont="JetBrainsMono Nerd Font,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0"\nshowWhiteSpace=false\n\n[window]\nhideSearchbar=true\n' > "$ucfg/featherpad/fp.conf"
 	printf '[ColorScheme]\nactive_colors=%s\ndisabled_colors=%s\ninactive_colors=%s\n' "$qt_act" "$qt_dis" "$qt_act" > "$ucfg/qt6ct/colors/wallust.conf"
-	printf '[Appearance]\ncolor_scheme_path=/home/%s/.config/qt6ct/colors/wallust.conf\ncustom_palette=true\nicon_theme=Papirus-Dark\nstandard_dialogs=default\nstyle=Fusion\n\n[Fonts]\ngeneral="JetBrainsMono Nerd Font,10,-1,5,400,0,0,0,0,0"\nfixed="JetBrainsMono Nerd Font,10,-1,5,400,0,0,0,0,0"\n' "$UN" > "$ucfg/qt6ct/qt6ct.conf"
+	printf 'QAbstractItemView::item:selected { background-color: rgba(137, 180, 250, 72); color: #cdd6f4; border: 1px solid rgba(137, 180, 250, 170); border-radius: 6px; }\nQAbstractItemView::item:hover:!selected { background-color: rgba(137, 180, 250, 32); border-radius: 6px; }\nQRubberBand { background-color: rgba(137, 180, 250, 48); border: 1px solid rgba(137, 180, 250, 190); }\n' > "$ucfg/qt6ct/qss/wallust.qss"
+	printf '[Appearance]\ncolor_scheme_path=/home/%s/.config/qt6ct/colors/wallust.conf\ncustom_palette=true\nicon_theme=Papirus-Dark\nstandard_dialogs=default\nstyle=Fusion\n\n[Fonts]\ngeneral="JetBrainsMono Nerd Font,10,-1,5,400,0,0,0,0,0"\nfixed="JetBrainsMono Nerd Font,10,-1,5,400,0,0,0,0,0"\n\n[Interface]\nstylesheets=/home/%s/.config/qt6ct/qss/wallust.qss\n' "$UN" "$UN" > "$ucfg/qt6ct/qt6ct.conf"
 	printf 'include "/usr/share/nano/*.nanorc"\nset linenumbers\n' > /mnt/etc/nanorc
 	printf '[Default]\nsave_dir=/home/%s/Pictures/Screenshots\nsave_filename_format=swappy-%%Y%%m%%d-%%H%%M%%S.png\nshow_panel=false\nline_size=5\ntext_size=20\ntext_font=sans-serif\npaint_mode=brush\nearly_exit=false\nfill_shape=false\n' "$UN" > "$ucfg/swappy/config"
 
@@ -1018,6 +1030,11 @@ UserSetup () {
 			chmod 1777 /mnt/var/cache/quickshell/frames /mnt/var/cache/quickshell/silhouettes
 			[[ -f "$ucfg/quickshell/events.json" ]] || printf '{}' > "$ucfg/quickshell/events.json"
 			[[ -f "$ucfg/quickshell/weather.loc" ]] || : > "$ucfg/quickshell/weather.loc"
+			if [[ ! -f "$ucfg/quickshell/power.json" ]]; then
+				local def_bat_act="suspend"
+				if [[ "${HIB:-0}" -eq 1 && "${HIB_DELAY:-0}" -gt 0 ]]; then def_bat_act="suspend-then-hibernate" ; fi
+				printf '{\n\t"bat": { "profile": "quiet", "screenOffMin": 5, "sleepAction": "%s", "sleepMin": 10, "lid": "%s" },\n\t"ac": { "profile": "balanced", "screenOffMin": 10, "sleepAction": "suspend", "sleepMin": 30, "lid": "suspend" }\n}\n' "$def_bat_act" "$def_bat_act" > "$ucfg/quickshell/power.json"
+			fi
 			if CR python3 -c "import onnxruntime, numpy, PIL" &>/dev/null; then
 				echo "Downloading MobileSAM silhouette models (~44 MB)..."
 				local sam_base="https://huggingface.co/Acly/MobileSAM/resolve/main"
@@ -1034,7 +1051,7 @@ UserSetup () {
 			fi
 			local qs_env="QSG_RHI_BACKEND=opengl QT_LOGGING_RULES=qt.qpa.wayland.textinput=false"
 			if [[ "$VBTsel" -eq 1 ]]; then qs_env="QT_FFMPEG_DECODING_HW_DEVICE_TYPES=none QSG_RHI_BACKEND=opengl QSG_RENDER_LOOP=basic QT_LOGGING_RULES=qt.qpa.wayland.textinput=false" ; fi
-			local qs_loop="while :; do env $qs_env quickshell; [[ -f \${XDG_RUNTIME_DIR:-/run/user/\$UID}/qs_lock_active ]] || break; export QS_START_LOCKED=1; sleep 1; done"
+			local qs_loop="/usr/bin/qs-session --pipewire; while :; do env $qs_env quickshell; [[ -f \${XDG_RUNTIME_DIR:-/run/user/\$UID}/qs_lock_active ]] || break; export QS_START_LOCKED=1; sleep 1; done"
 			if [[ -f "$ucfg/hypr/hypridle.conf" ]]; then
 				sed -i -e "s|lock_cmd = .*|lock_cmd = quickshell ipc call lock lock|" -e "s|loginctl lock-session|quickshell ipc call lock lock|g" "$ucfg/hypr/hypridle.conf"
 			fi
@@ -1080,7 +1097,7 @@ UserSetup () {
 					cfg_appends+='\nwindow-rule {\n\tmatch app-id="^Vmware-user$"\n\topen-floating true\n\topen-focused false\n\topacity 0.0\n\tdefault-column-width { fixed 1; }\n\tdefault-window-height { fixed 1; }\n\tdefault-floating-position x=0 y=0 relative-to="bottom-right"\n\tfocus-ring { off; }\n\tshadow { off; }\n}\n'
 				fi
 			else
-				cfg_seds+=( -e '1i monitor=,1440x900@60,auto,1' -e 's|^\$blurEnabled = true|\$blurEnabled = false|' )
+				cfg_seds+=( -e 's|^monitor = .*|monitor = , 1440x900@60, auto, 1|' -e 's|^\$blurEnabled = true|\$blurEnabled = false|' )
 				cfg_appends+='\ncursor {\n\tno_hardware_cursors = true\n}\n'
 				if [[ "$VM_TYPE" == "vmware" ]]; then
 					cfg_appends+='\nwindowrule = float on, match:class ^(Vmware-user)$\nwindowrule = no_focus on, match:class ^(Vmware-user)$\nwindowrule = opacity 0.0, match:class ^(Vmware-user)$\nwindowrule = size 1 1, match:class ^(Vmware-user)$\n'
@@ -1088,7 +1105,7 @@ UserSetup () {
 			fi
 			qs_flags+=( "--clipboard" )
 		fi
-		if [[ "$init_sys" != "systemd" ]]; then qs_flags+=( "--pipewire" ) ; fi
+		if [[ "$init_sys" != "systemd" && "$UI" != "Quickshell" ]]; then qs_flags+=( "--pipewire" ) ; fi
 		for qf in "${qs_flags[@]}"; do
 			if [[ "$DE" == "Niri" ]]; then cfg_starts+=( "spawn-at-startup \"/usr/bin/qs-session\" \"$qf\"" )
 			else cfg_starts+=( "exec-once = /usr/bin/qs-session $qf" ) ; fi
