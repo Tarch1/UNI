@@ -25,7 +25,6 @@ for _c in /sys/class/drm/card*; do
 done
 
 if [ -n "$_pri_vendor" ] && [ -n "$_sec_vendor" ]; then
-	export DRI_PRIME=0
 	if [ -e "$_pri_card" ] && [ -e "$_sec_card" ]; then
 		export AQ_DRM_DEVICES="${_pri_card}:${_sec_card}"
 	fi
