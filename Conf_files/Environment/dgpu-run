@@ -39,6 +39,7 @@ case "$_sec_vendor" in
 			export __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/10_nvidia.json
 		fi
 		export __VK_LAYER_NV_optimus=NVIDIA_only
+		export VK_LOADER_DRIVERS_SELECT='*nvidia*'
 		;;
 	0x1002|0x8086)
 		_pci_id=$(printf '%s' "$_sec_pci" | tr ':.' '__')
