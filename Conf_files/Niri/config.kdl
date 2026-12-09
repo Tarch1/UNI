@@ -104,9 +104,9 @@ animations {
 }
 // --- BLUR ---
 blur {
-	passes 4
-	offset 6
-	noise 0.02
+	passes 3
+	offset 4
+	noise 0.015
 	saturation 1.15
 }
 
@@ -134,7 +134,7 @@ window-rule {
 
 window-rule {
 	match app-id="^(pcmanfm-qt|featherpad)$"
-	opacity 0.88
+	opacity 0.80
 }
 
 window-rule {
@@ -222,12 +222,6 @@ binds {
 	Mod+Right       { focus-column-right; }
 	Mod+Up          { focus-window-up; }
 	Mod+Down        { focus-window-down; }
-
-	// Horizontal Strip Navigation (Alt + Arrows - Repeatable when held)
-	Alt+Left        { focus-column-left; }
-	Alt+Right       { focus-column-right; }
-	Alt+Up          { focus-window-up; }
-	Alt+Down        { focus-window-down; }
 
 	// Window Snap / Half-Screen Positioning (Super + Shift + Arrows)
 	Mod+Shift+Left  { spawn "sh" "-c" "niri msg action set-column-width 50% && niri msg action move-column-left"; }
