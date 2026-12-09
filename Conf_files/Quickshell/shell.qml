@@ -91,13 +91,14 @@ ShellRoot {
 		property int boxSize: 26
 		property int iconSize: 13
 		property string artUrl: (root.activePlayer && root.activePlayer.trackArtUrl) ? root.activePlayer.trackArtUrl : ""
+		property bool artActive: visible && artUrl !== ""
 		implicitWidth: boxSize; implicitHeight: boxSize; width: boxSize; height: boxSize
-		color: artImg.status === Image.Ready ? "transparent" : root.color0
-		Rectangle { id: artMask; anchors.fill: parent; radius: artRoot.radius; color: "#ffffff"; visible: false; layer.enabled: true; layer.smooth: true }
+		color: (artActive && artImg.status === Image.Ready) ? "transparent" : root.color0
+		Rectangle { id: artMask; anchors.fill: parent; radius: artRoot.radius; color: "#ffffff"; visible: false; layer.enabled: artRoot.artActive; layer.smooth: true }
 		Image {
-			id: artImg; anchors.fill: parent; source: artRoot.artUrl; fillMode: Image.PreserveAspectCrop; visible: source != ""
+			id: artImg; anchors.fill: parent; source: artRoot.artActive ? artRoot.artUrl : ""; fillMode: Image.PreserveAspectCrop; visible: artRoot.artActive
 			sourceSize: Qt.size(artRoot.boxSize * 2, artRoot.boxSize * 2); asynchronous: true; smooth: true
-			layer.enabled: visible; layer.smooth: true
+			layer.enabled: artRoot.artActive; layer.smooth: true
 			layer.effect: MultiEffect { maskEnabled: true; maskSource: artMask }
 		}
 		QsText { anchors.centerIn: parent; visible: artRoot.artUrl === ""; text: "󰝚"; color: root.color4; font.pixelSize: artRoot.iconSize }
@@ -183,6 +184,73 @@ ShellRoot {
 		Behavior on color { ColorAnimation { duration: root.hoverMs } }
 		QsText { id: chipTxt; anchors.centerIn: parent; text: chipRoot.text; color: chipRoot.hovered ? chipRoot.hoverTextCol : chipRoot.textCol; font.pixelSize: chipRoot.fontSize; font.bold: chipRoot.boldText; Behavior on color { ColorAnimation { duration: root.hoverMs } } }
 		MouseArea { id: chipMouse; anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.LeftButton | Qt.RightButton; onClicked: mouse => chipRoot.chipClicked(mouse.button) }
+	}
+
+	component QsDropHeader: Rectangle {
+		id: dhRoot
+		property string label: ""
+		property string value: ""
+		property bool expanded: false
+		signal toggled()
+		Layout.fillWidth: true; implicitHeight: 28; radius: 8
+		color: dhMouse.containsMouse ? root.subtleFillHover : "transparent"
+		Behavior on color { ColorAnimation { duration: root.hoverMs } }
+		RowLayout {
+			anchors { fill: parent; leftMargin: 6; rightMargin: 6 }
+			QsText { text: dhRoot.label; color: dhMouse.containsMouse ? root.fg : root.color8; font.pixelSize: 11; font.bold: true; Layout.fillWidth: true }
+			RowLayout { spacing: 6; QsText { text: dhRoot.value; font.pixelSize: 11; font.bold: true } QsText { text: dhRoot.expanded ? "󰅃" : "󰅀"; color: root.color4; font.pixelSize: 13 } }
+		}
+		MouseArea { id: dhMouse; anchors.fill: parent; hoverEnabled: true; onClicked: dhRoot.toggled() }
+	}
+
+	component QsChipBar: RowLayout {
+		id: cbRoot
+		property var options: []
+		property var currentVal: ""
+		property bool numericMatch: false
+		property color accentCol: root.color2
+		property int fontSize: 10
+		signal picked(var val)
+		Layout.fillWidth: true; spacing: 5
+		Repeater {
+			model: cbRoot.options
+			Rectangle {
+				id: cbChip; required property var modelData
+				property bool isCur: cbRoot.numericMatch ? (parseFloat(cbRoot.currentVal) === parseFloat(modelData.v)) : (String(cbRoot.currentVal) === String(modelData.v))
+				Layout.fillWidth: true; implicitHeight: 26; radius: 8
+				color: isCur ? (cbMouse.containsMouse ? root.withAlpha(cbRoot.accentCol, 0.22) : cbRoot.accentCol) : (cbMouse.containsMouse ? cbRoot.accentCol : root.subtleFill)
+				border.width: (isCur && cbMouse.containsMouse) ? 1 : 0; border.color: cbRoot.accentCol
+				Behavior on color { ColorAnimation { duration: root.hoverMs } }
+				QsText { anchors.centerIn: parent; text: cbChip.modelData.l; color: cbChip.isCur ? (cbMouse.containsMouse ? cbRoot.accentCol : root.bg) : (cbMouse.containsMouse ? root.bg : root.fg); font.pixelSize: cbRoot.fontSize; font.bold: true; Behavior on color { ColorAnimation { duration: root.hoverMs } } }
+				MouseArea { id: cbMouse; anchors.fill: parent; hoverEnabled: true; onClicked: cbRoot.picked(cbChip.modelData.v) }
+			}
+		}
+	}
+
+	component QsOptList: ColumnLayout {
+		id: olRoot
+		property var options: []
+		property var currentVal: ""
+		property int rowHeight: 28
+		signal picked(var val)
+		Layout.fillWidth: true; spacing: 4
+		Repeater {
+			model: olRoot.options
+			Rectangle {
+				id: olRow; required property var modelData
+				property bool isCur: String(olRoot.currentVal) === String(modelData.v)
+				Layout.fillWidth: true; implicitHeight: olRoot.rowHeight; radius: 8
+				color: olMouse.containsMouse ? root.color4 : (isCur ? root.withAlpha(root.color4, 0.25) : root.subtleFill)
+				border.width: isCur && !olMouse.containsMouse ? 1 : 0; border.color: root.color4
+				Behavior on color { ColorAnimation { duration: root.hoverMs } }
+				RowLayout {
+					anchors { fill: parent; leftMargin: 8; rightMargin: 8 }
+					QsText { text: olRow.modelData.l; color: olMouse.containsMouse ? root.bg : (olRow.isCur ? root.color4 : root.fg); font.pixelSize: 11; font.bold: olRow.isCur || olMouse.containsMouse; Layout.fillWidth: true; Behavior on color { ColorAnimation { duration: root.hoverMs } } }
+					QsText { visible: olRow.isCur; text: "Active"; color: olMouse.containsMouse ? root.bg : root.color2; font.pixelSize: 10; font.bold: true }
+				}
+				MouseArea { id: olMouse; anchors.fill: parent; hoverEnabled: true; onClicked: olRoot.picked(olRow.modelData.v) }
+			}
+		}
 	}
 
 	component QsInlineInput: QsCard {
@@ -511,7 +579,7 @@ ShellRoot {
 	property bool onBattery: hasBattery && (Boolean(UPower.onBattery) || (UPower.displayDevice !== null && (UPower.displayDevice.state === UPowerDeviceState.Discharging || UPower.displayDevice.state === UPowerDeviceState.PendingDischarge)))
 	property string batHealth: "100%"; property string batPowerDraw: "0.0 W"; property string batCycles: "0"; property string batTech: "Li-ion"; property var batHistory: []
 	property string batTimeLabel: { let m = Math.max(0, (batHistory.length - 1) * 2); if (m < 2) return "live"; if (m < 60) return "last " + m + " m"; let h = m / 60.0; return "last " + (h >= 10 ? Math.round(h) : h.toFixed(1)) + " h" }
-	property bool pwrLoaded: false; property string expandedPwrCard: ""; property string expandedPwrMenu: ""
+	property bool pwrLoaded: false; property string expandedPwrMenu: ""
 	property var pwrCfg: ({
 		"bat": { "profile": "quiet", "screenOffMin": 5, "sleepAction": "suspend", "sleepMin": 10, "lid": "suspend" },
 		"ac": { "profile": "balanced", "screenOffMin": 10, "sleepAction": "suspend", "sleepMin": 30, "lid": "suspend" }
@@ -594,6 +662,11 @@ ShellRoot {
 		if (doSys) applySystemPower()
 		if (doIdle && ((src === "bat" && onBattery) || (src === "ac" && !onBattery))) applyIdleProfile()
 	}
+	function runFastPoll(withDpms) {
+		if (fastPoll.running) return
+		fastPoll.checkDpms = Boolean(withDpms)
+		fastPoll.running = true
+	}
 	function pad2(n) { return n < 10 ? ("0" + n) : String(n) }
 	function isoFromDate(dt) { return dt.getFullYear() + "-" + pad2(dt.getMonth() + 1) + "-" + pad2(dt.getDate()) }
 	function dateFromIso(iso) { let p = String(iso || "").split("-"); return p.length === 3 ? new Date(parseInt(p[0]), parseInt(p[1]) - 1, parseInt(p[2])) : new Date() }
@@ -663,7 +736,7 @@ ShellRoot {
 		if (centerMode === "overview") overviewPoll.running = true
 		else if (centerMode === "system") {
 			if (sysSubmenu === "") sysPoll.running = true
-			else if (sysSubmenu === "cpu") { sysPoll.running = true; statPoll.running = true }
+			else if (sysSubmenu === "cpu") { statPoll.running = true; diskPoll.running = true }
 			else if (sysSubmenu === "battery") { if (hasBattery && batHistory.length === 0) batHistory = [batPct]; if (hasBattery) batPoll.running = true }
 			else if (subPollTabs.indexOf(sysSubmenu) >= 0) requestSubPoll(sysSubmenu)
 		}
@@ -677,7 +750,7 @@ ShellRoot {
 		if (mode === "overview") overviewPoll.running = true
 		else if (mode === "system") { sysPoll.running = true; requestSubPoll("prefetch") }
 	}
-	function openSubmenu(sub) { clearSubState(); if (sub === "battery") expandedPwrCard = onBattery ? "bat" : "ac"; sysSubmenu = sub; if (sub !== "") pollCurrentView() }
+	function openSubmenu(sub) { clearSubState(); sysSubmenu = sub; if (sub !== "") pollCurrentView() }
 	function triggerOsd(mode) { if (!audioReady && mode !== "brightness") return; osdMode = mode; osdTimer.restart() }
 	function triggerLock() { setPanel("none"); let idx = usersList.indexOf(currentSessionUser); if (idx >= 0) selectedUserIdx = idx; runCmd("touch \"${XDG_RUNTIME_DIR:-/run/user/$UID}/qs_lock_active\" 2>/dev/null || true"); screenLocked = true }
 
@@ -899,7 +972,7 @@ ShellRoot {
 	onOnBatteryChanged: { if (pwrLoaded) pwrSwitchTimer.restart() }
 	onMediaCardOpenChanged: { if (mediaCardOpen) syncMediaProg() }
 	onTodayIsoChanged: { if (centerMode === "calendar") updateCalendar() }
-	Component.onCompleted: { updateCalendar(); if (hasBattery && batHistory.length === 0) batHistory = [batPct]; initPoll.running = true; fastPoll.running = true; checkFirstRunNiri() }
+	Component.onCompleted: { updateCalendar(); if (hasBattery && batHistory.length === 0) batHistory = [batPct]; initPoll.running = true; runFastPoll(false); checkFirstRunNiri() }
 
 	FileView {
 		id: eventsFile; path: root.homeDir + "/.config/quickshell/events.json"; watchChanges: true
@@ -974,12 +1047,13 @@ ShellRoot {
 	Timer { id: wallRemapDelay; interval: 150; repeat: false; onTriggered: { root.wallJustRemapped = true; root.wallSurfaceReady = false; wallRemapRestore.restart() } }
 	Timer { id: wallRemapRestore; interval: 40; repeat: false; onTriggered: { root.wallSurfaceReady = true; wallRemapCooldown.restart() } }
 	Timer { id: wallRemapCooldown; interval: 600; repeat: false; onTriggered: root.wallJustRemapped = false }
+	Timer { id: pwrInitTimer; interval: 1200; running: true; repeat: false; onTriggered: { root.pwrLoaded = true; root.applyIdleProfile() } }
 	Timer { id: pwrSwitchTimer; interval: 400; repeat: false; onTriggered: { root.applyIdleProfile(); root.applySystemPower() } }
 	Timer { id: osdTimer; interval: root.cfgBarAutoCloseMs; onTriggered: root.osdMode = "volume" }
 	Timer { id: wsCollapseTimer; interval: root.cfgBarAutoCloseMs; onTriggered: root.wsExpanded = false }
 	Timer { id: autoCloseTimer; interval: root.cfgBarAutoCloseMs; onTriggered: { if ((root.centerMode === "calendar" || root.centerMode === "system") && !root.hasTextPrompt) root.setPanel("none") } }
 	Timer { id: popupTimer; interval: 5000; onTriggered: root.popupNotifications = [] }
-	Timer { id: evDebounce; interval: 50; repeat: false; onTriggered: fastPoll.running = true }
+	Timer { id: evDebounce; interval: 50; repeat: false; onTriggered: root.runFastPoll(false) }
 	Timer { id: wallSwitchTimeout; interval: 10000; onTriggered: root.wallSwitching = false }
 	Timer { id: brightApplyTimer; interval: 45; repeat: false; onTriggered: { if (root.brightnessPct !== root.lastSentBright) { root.lastSentBright = root.brightnessPct; root.runCmd("brightnessctl s " + root.brightnessPct + "%") } } }
 	Timer { id: nightLightApplyTimer; interval: 80; repeat: false; onTriggered: root.applyNightLight() }
@@ -1039,7 +1113,7 @@ ShellRoot {
 				if (root.centerMode === "system" && root.subPollTabs.indexOf(root.sysSubmenu) >= 0 && tick % (root.sysSubmenu === "bt" ? 8 : 4) === 0) root.requestSubPoll(root.sysSubmenu)
 				if (root.weatherShort.includes("--") && tick > 0 && tick % (highFreq ? 300 : (medFreq ? 60 : 5)) === 0) root.fetchWeather("")
 			}
-			if ((root.animWallpapers || root.isMonitorDpmsOff) && (!highFreq || tick % 15 === 0)) fastPoll.running = true
+			if ((root.animWallpapers || root.isMonitorDpmsOff) && (!highFreq || tick % 15 === 0)) root.runFastPoll(true)
 			tick = (tick + 1) % 3600
 		}
 	}
@@ -1063,7 +1137,7 @@ ShellRoot {
 		stdout: SplitParser {
 			onRead: data => {
 				if (root.niriSocket !== "") {
-					if (data.includes("WorkspaceActivated") || data.includes("WorkspacesChanged") || data.includes("WorkspaceActiveWindowChanged") || data.includes("WindowClosed") || (root.animWallpapers && (data.includes("WindowFocusChanged") || data.includes("WindowLayoutsChanged")))) evDebounce.restart()
+					if (data.includes("WorkspaceActivated") || data.includes("WorkspacesChanged") || data.includes("WorkspaceActiveWindowChanged") || data.includes("WindowClosed") || (root.animWallpapers && (data.includes("WindowFocusChanged") || data.includes("WindowOpenedOrChanged")))) evDebounce.restart()
 				} else if (data.startsWith("workspace") || data.startsWith("createworkspace") || data.startsWith("destroyworkspace") || (root.animWallpapers && (data.startsWith("activewindow") || data.startsWith("fullscreen")))) evDebounce.restart()
 			}
 		}
@@ -1115,17 +1189,35 @@ ShellRoot {
 			[[ \"$t\" -eq 40000 && -f /sys/class/thermal/thermal_zone0/temp ]] && t=$(</sys/class/thermal/thermal_zone0/temp)
 			cpu_u=$(awk -v f=\"${XDG_RUNTIME_DIR:-/run/user/$UID}/qs_cpu\" '/^cpu /{u=$2+$3+$4+$6+$7+$8; tot=u+$5+$9; if((getline < f)>0){du=u-$1; dt=tot-$2} else {du=u; dt=tot}; close(f); print u, tot > f; close(f); print (dt>0 ? int(du*100/dt) : 0); exit}' /proc/stat)
 			read -r ld _ < /proc/loadavg
+			read -r up _ < /proc/uptime; up=${up%%.*}
+			up_d=$((up/86400)); up_h=$(((up%86400)/3600)); up_m=$(((up%3600)/60))
+			up_s=\"\"; (( up_d > 0 )) && up_s+=\"${up_d}d \"; (( up_h > 0 )) && up_s+=\"${up_h}h \"; up_s+=\"${up_m}m\"
 			ram_s=$(awk '/^MemTotal:/{mt=$2} /^MemAvailable:/{ma=$2} END{printf \"%.1f / %.1f GiB|%d\", (mt-ma)/1048576, mt/1048576, (mt>0 ? int((mt-ma)*100/mt) : 0)}' /proc/meminfo)
-			printf '%d|%d|%s|%s\\n' \"${cpu_u:-0}\" \"$((t/1000))\" \"$ld\" \"$ram_s\"
+			printf '%d|%d|%s|%s|%s\\n' \"${cpu_u:-0}\" \"$((t/1000))\" \"$ld\" \"$ram_s\" \"$up_s\"
 		"]
 		stdout: SplitParser {
 			onRead: data => {
 				let p = data.trim().split("|")
-				if (p.length >= 5) {
+				if (p.length >= 6) {
 					let cu = parseInt(p[0]) || 0, ct = parseInt(p[1]) || 40, rp = parseInt(p[4]) || 0
-					root.cpuUsage = cu; root.cpuTemp = ct; root.cpuLoad = p[2]; root.ramInfo = p[3]; root.ramPct = rp
+					root.cpuUsage = cu; root.cpuTemp = ct; root.cpuLoad = p[2]; root.ramInfo = p[3]; root.ramPct = rp; root.uptimeStr = p[5]
 					root.cpuHistory = root.pushHist(root.cpuHistory, cu, 30); root.tempHistory = root.pushHist(root.tempHistory, ct, 30); root.ramHistory = root.pushHist(root.ramHistory, rp, 30)
 				}
+			}
+		}
+	}
+
+	Process {
+		id: diskPoll
+		command: ["bash", "-c", "
+			d_root=$(df -Ph / | awk 'NR==2{gsub(/%/,\"\",$5); printf \"%s / %s|%d\", $3, $2, $5}')
+			d_sec=$(df -Ph | awk '$6 ~ /^\\/media\\//{printf \"%s: %s / %s (%s)\", $6, $3, $2, $5; exit}')
+			printf '%s|%s\\n' \"$d_root\" \"${d_sec:-No secondary drive}\"
+		"]
+		stdout: SplitParser {
+			onRead: data => {
+				let p = data.trim().split("|")
+				if (p.length >= 3) { root.diskRootInfo = p[0]; root.diskRootPct = parseInt(p[1]) || 0; root.diskSecInfo = p[2] }
 			}
 		}
 	}
@@ -1177,7 +1269,8 @@ ShellRoot {
 
 	Process {
 		id: fastPoll
-		environment: ({ "QS_ANIM": root.animWallpapers ? "1" : "0", "QS_DPMS": root.isMonitorDpmsOff ? "1" : "0" })
+		property bool checkDpms: false
+		environment: ({ "QS_ANIM": root.animWallpapers ? "1" : "0", "QS_DPMS_CHK": (checkDpms && (root.animWallpapers || root.isMonitorDpmsOff)) ? "1" : "0" })
 		command: ["bash", "-c", "
 			b=100; for bd in /sys/class/backlight/*; do if [[ -f \"$bd/brightness\" && -f \"$bd/max_brightness\" ]]; then max=$(<\"$bd/max_brightness\"); (( max > 0 )) && b=$(( $(<\"$bd/brightness\") * 100 / max )); break; fi; done
 			fs=0; dpms=0
@@ -1188,7 +1281,7 @@ ShellRoot {
 				ws=$({ hyprctl activeworkspace -j; hyprctl workspaces -j; } 2>/dev/null | jq -rs 'if length>=2 then (.[0].id // 1) as $act | ([.[1][]? | select((.id // 0) > 0 and (.windows // 0) > 0) | .id]) as $occ | (([5, (if $act > 0 and $act <= 10 then $act else 1 end)] + [$occ[] | select(. <= 10)]) | max) as $mx | [range(1; $mx + 1) | . as $i | ($i|tostring) + \":\" + (if $i == $act then \"1\" else \"0\" end) + \":\" + (if ($occ | index($i)) != null then \"1\" else \"0\" end)] | join(\" \") else empty end' 2>/dev/null)
 				[[ \"$QS_ANIM\" == \"1\" ]] && hyprctl activewindow -j 2>/dev/null | grep -qE '\"fullscreen\": *(1|2|true)' && fs=1
 			fi
-			if [[ \"$QS_ANIM\" == \"1\" || \"$QS_DPMS\" == \"1\" ]]; then
+			if [[ \"$QS_DPMS_CHK\" == \"1\" ]]; then
 				conn=0; on_c=0
 				for cd in /sys/class/drm/card*-*; do
 					base=\"${cd##*/}\"; card=\"${base%%-*}\"; rstat=\"\"; bv=\"1\"
@@ -1221,7 +1314,7 @@ ShellRoot {
 					root.lastWsSignature = wsRaw
 				}
 				if (p.length >= 3) root.hasActiveFullWindow = (p[2] === "1")
-				if (p.length >= 4 && (root.animWallpapers || root.isMonitorDpmsOff)) root.isMonitorDpmsOff = (p[3] === "1")
+				if (p.length >= 4 && fastPoll.checkDpms && (root.animWallpapers || root.isMonitorDpmsOff)) root.isMonitorDpmsOff = (p[3] === "1")
 			}
 		}
 	}
@@ -1240,18 +1333,15 @@ ShellRoot {
 				if rfkill list bluetooth 2>/dev/null | grep -q 'Soft blocked: yes' || ! timeout 2 bluetoothctl show 2>/dev/null | grep -q 'Powered: yes'; then bt_en=0; bt_name=\"Off\"
 				else bt_en=1; bt_c=$(timeout 2 bluetoothctl info 2>/dev/null | awk -F': ' '/Name:/{print $2; exit}'); bt_name=\"${bt_c:-On}\"; fi
 			fi
-			d_root=$(df -Ph / | awk 'NR==2{gsub(/%/,\"\",$5); printf \"%s / %s|%d\", $3, $2, $5}')
-			d_sec=$(df -Ph | awk '$6 ~ /^\\/media\\//{printf \"%s: %s / %s (%s)\", $6, $3, $2, $5; exit}')
-			printf '%s|%d|%s|%d|%s|%s|%d|%d|%s|%s|%s|%s\\n' \"${e_dev:-}\" \"$e_on\" \"$e_ip\" \"${w_hw:-0}\" \"${w_rad:-disabled}\" \"$net\" \"$bt_hw\" \"$bt_en\" \"$bt_name\" \"$d_root\" \"${d_sec:-No secondary drive}\" \"$(uptime -p 2>/dev/null | sed 's/^up //')\"
+			printf '%s|%d|%s|%d|%s|%s|%d|%d|%s\\n' \"${e_dev:-}\" \"$e_on\" \"$e_ip\" \"${w_hw:-0}\" \"${w_rad:-disabled}\" \"$net\" \"$bt_hw\" \"$bt_en\" \"$bt_name\"
 		"]
 		stdout: SplitParser {
 			onRead: data => {
 				let p = data.trim().split("|")
-				if (p.length >= 13) {
+				if (p.length >= 9) {
 					root.ethIface = p[0]; root.ethConnected = (p[1] === "1"); root.ethIp = p[2]
 					root.hasWifiHw = (p[3] === "1"); root.wifiEnabled = (p[4] === "enabled") && root.hasWifiHw; root.netName = p[5]
 					root.hasBtAdapter = (p[6] === "1"); root.btEnabled = (p[7] === "1"); root.btName = p[8]
-					root.diskRootInfo = p[9]; root.diskRootPct = parseInt(p[10]) || 0; root.diskSecInfo = p[11]; root.uptimeStr = p[12]
 				}
 			}
 		}
@@ -1261,7 +1351,7 @@ ShellRoot {
 		id: subPoll
 		property string activeSub: ""
 		property string queuedSub: ""
-		environment: ({ "QS_SUB": activeSub })
+		environment: ({ "QS_SUB": activeSub, "QS_BT_EN": root.btEnabled ? "1" : "0" })
 		command: ["bash", "-c", "
 			sub=\"$QS_SUB\"
 			if [[ \"$sub\" == \"net\" || \"$sub\" == \"prefetch\" ]]; then
@@ -1269,17 +1359,43 @@ ShellRoot {
 				saved=$(nmcli -t -f NAME,TYPE connection show 2>/dev/null | awk -F: '$2==\"802-11-wireless\"{printf \"%s;\", $1}')
 				printf 'NET:%s\\nSAVED:%s\\n' \"$nets\" \"$saved\"
 			fi
-			if [[ \"$sub\" == \"bt\" || \"$sub\" == \"prefetch\" ]]; then
-				bts=\"\"; paired=\"\"
-				if compgen -G '/sys/class/bluetooth/hci*' >/dev/null 2>&1 && { [[ \"$sub\" == \"bt\" ]] || ! rfkill list bluetooth 2>/dev/null | grep -q 'Soft blocked: yes'; }; then
-					while read -r _ mac name; do
-						[[ -z \"$mac\" ]] && continue
-						IFS='|' read -r con prd icn bat <<< \"$(timeout 2 bluetoothctl info \"$mac\" 2>/dev/null | awk '/Connected: yes/{c=1} /Paired: yes/{p=1} /Icon:/&&!i{sub(/.*Icon: /,\"\");i=$0} /Battery Percentage:/&&!b{match($0,/\\([0-9]+\\)/);if(RSTART)b=substr($0,RSTART+1,RLENGTH-2)\"%\"} END{printf \"%d|%d|%s|%s\",c+0,p+0,i,b}')\"
-						bts+=\"${con}^${mac}^${name:-$mac}^MAC: $mac • Type: ${icn:-Device}${bat:+ • Bat: $bat}^${prd};\"
-						[[ \"$prd\" == \"1\" ]] && paired+=\"${mac}^${name:-$mac};\"
-					done < <(timeout 2 bluetoothctl devices 2>/dev/null | awk '/^Device ([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}/{print; if(++n>=12) exit}')
+			if [[ \"$sub\" == \"bt\" || ( \"$sub\" == \"prefetch\" && \"$QS_BT_EN\" == \"1\" ) ]]; then
+				devs=\"\"
+				if compgen -G '/sys/class/bluetooth/hci*' >/dev/null 2>&1; then
+					devs=$(timeout 2 bluetoothctl devices 2>/dev/null | awk '/^Device ([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}/{print; if(++n>=12) exit}')
 				fi
-				printf 'BT:%s\\nPAIRED:%s\\n' \"$bts\" \"$paired\"
+				if [[ -n \"$devs\" ]]; then
+					{
+						printf '%s\\n' \"$devs\"
+						printf '%s\\n' '---INFO---'
+						awk '{printf \"info %s\\n\", $2} END{print \"quit\"}' <<< \"$devs\" | timeout 3 bluetoothctl 2>/dev/null
+					} | awk '
+						/^---INFO---$/ { mode=1; next }
+						!mode {
+							mac=$2; sub(/^Device[[:space:]]+[^[:space:]]+[[:space:]]*/, \"\"); name[mac]=($0!=\"\"?$0:mac); order[++cnt]=mac; next
+						}
+						{
+							gsub(/\\r/, \"\"); gsub(/\\033\\[[0-9;]*[A-Za-z]/, \"\")
+							if (match($0, /Device ([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}/)) { cur=substr($0, RSTART+7, 17); next }
+							if (cur==\"\") next
+							if ($0 ~ /Connected: yes/) con[cur]=1
+							else if ($0 ~ /Paired: yes/) prd[cur]=1
+							else if ($0 ~ /Icon:/ && !(cur in icn)) { sub(/.*Icon:[[:space:]]*/, \"\"); icn[cur]=$0 }
+							else if ($0 ~ /Battery Percentage:/ && !(cur in bat)) { if (match($0, /\\([0-9]+\\)/)) bat[cur]=substr($0, RSTART+1, RLENGTH-2) \"%\" }
+						}
+						END {
+							bts=\"\"; paired=\"\"
+							for (i=1; i<=cnt; i++) {
+								m=order[i]; c=con[m]+0; p=prd[m]+0; ic=(m in icn && icn[m]!=\"\" ? icn[m] : \"Device\"); bt=(m in bat && bat[m]!=\"\" ? \" • Bat: \" bat[m] : \"\")
+								bts=bts c \"^\" m \"^\" name[m] \"^MAC: \" m \" • Type: \" ic bt \"^\" p \";\"
+								if (p) paired=paired m \"^\" name[m] \";\"
+							}
+							printf \"BT:%s\\nPAIRED:%s\\n\", bts, paired
+						}
+					'
+				else
+					printf 'BT:\\nPAIRED:\\n'
+				fi
 			fi
 			if [[ \"$sub\" == \"sound\" || \"$sub\" == \"mic\" || \"$sub\" == \"prefetch\" ]]; then
 				wpctl status 2>/dev/null | awk '/^Audio/{a=1} /^Video|^Settings/{a=0} a&&/Sinks:/{m=1;next} a&&/Sources:/{m=2;next} a&&/Filters:|Streams:|[Ee]ndpoints:/{m=0} m&&/[0-9]+\\./{act=(index($0,\"*\")>0)?1:0; l=$0; sub(/^[^0-9]*/,\"\",l); id=l; sub(/\\..*/,\"\",id); sub(/^[0-9]+\\.[[:space:]]*/,\"\",l); sub(/[[:space:]]*\\[vol.*/,\"\",l); if(m==1)sk=sk id\"^\"l\"^\"act\";\"; else sr=sr id\"^\"l\"^\"act\";\"} END{printf \"SINK:%s\\nSRC:%s\\n\",sk,sr}'
@@ -1370,7 +1486,7 @@ ShellRoot {
 						id: transRoot; anchors.fill: parent
 						property alias maskCanvas: oldMaskCanvas
 						property real prog: 0.0; property int fgw: 360; property int fgh: 202
-						property int sw: (root.isVM || (root.hasBattery && !root.batCharging)) ? 480 : 640
+						property int sw: 640
 						property int sh: Math.max(240, Math.min(440, Math.round(sw * (height > 0 ? height : 900) / Math.max(1, width > 0 ? width : 1440))))
 						property int numInB: 120; property int numOutB: 180; property int lastInB: -1; property int lastOutB: -1; property real fillSz: 3.0
 						property var contourPts: []; property var inBuckets: []; property var outBuckets: []
@@ -1455,7 +1571,7 @@ ShellRoot {
 							var inB = new Array(numInB), outB = new Array(numOutB)
 							for (var i0 = 0; i0 < numInB; i0++) inB[i0] = []
 							for (var o0 = 0; o0 < numOutB; o0++) outB[o0] = []
-							var nx = (root.isVM || (root.hasBattery && !root.batCharging)) ? 230 : 300, ny = Math.max(120, Math.round(nx * sh / sw))
+							var nx = 300, ny = Math.max(120, Math.round(nx * sh / sw))
 							var stepX = sw / nx, stepY = sh / ny; fillSz = Math.max(stepX, stepY) * 1.28
 							var rng = 4242 + activeCnt * 31
 							function rand() { rng = (rng * 1664525 + 1013904223) >>> 0; return rng / 4294967296.0 }
@@ -1573,9 +1689,7 @@ ShellRoot {
 			function grabKeyboardNow() {
 				if (!isFocusTarget) return
 				if (root.centerMode === "launcher" && !launcherSearchInput.activeFocus) launcherSearchInput.forceActiveFocus()
-				else if (root.wifiPromptSsid !== "") wifiPromptBox.focusInput()
-				else if (root.weatherLocPrompt) locInlineInput.focusInput()
-				else if (root.eventInputActive) eventAddInput.forceActiveFocus()
+				else if (panelLoader.item && panelLoader.item.focusPrompt) panelLoader.item.focusPrompt()
 			}
 			property bool anyPillHovered: leftHover.hovered || leftPill.hoverLatched || centerHover.hovered || rightHover.hovered
 			onAnyPillHoveredChanged: {
@@ -1593,10 +1707,9 @@ ShellRoot {
 			Connections {
 				target: root
 				function onCenterModeChanged() { centerPill.hoverPreviewReady = false; hoverPreviewTimer.stop(); if (root.centerMode === "launcher") { launcherSearchInput.text = ""; focusTimer1.restart() } }
-				function onWifiPromptSsidChanged() { wifiPromptBox.clearText(); if (root.wifiPromptSsid !== "") focusTimer1.restart() }
+				function onWifiPromptSsidChanged() { if (root.wifiPromptSsid !== "") focusTimer1.restart() }
 				function onWeatherLocPromptChanged() { if (root.weatherLocPrompt) focusTimer1.restart() }
-				function onEventInputActiveChanged() { if (root.eventInputActive) focusTimer1.restart(); else eventAddInput.text = "" }
-				function onSelectedDateIsoChanged() { eventAddInput.text = "" }
+				function onEventInputActiveChanged() { if (root.eventInputActive) focusTimer1.restart() }
 			}
 
 			// --- Left Pill Window (Workspaces & Media) ---
@@ -1632,7 +1745,7 @@ ShellRoot {
 					RowLayout {
 						id: wsRow; anchors.centerIn: parent; visible: leftPill.showWsStrip; spacing: 6
 						Repeater {
-							model: root.workspacesList
+							model: leftPill.showWsStrip ? root.workspacesList : []
 							Rectangle {
 								required property var modelData
 								property color wsAccent: modelData.occupied ? root.color2 : root.color4
@@ -1699,8 +1812,8 @@ ShellRoot {
 						if (expandedKey === "" || root.animMs <= 0) { panelAnimWrap.panelOffsetY = 0; panelAnimWrap.panelOpacity = 1.0; return }
 						panelOpenAnim.restart()
 					}
-					width: (isHoverPreview || isCalOpen || isSysOpen || isLauncherOpen || isOverviewOpen) ? 380 : (compactClockRow.implicitWidth + 28)
-					height: (isLauncherOpen || isOverviewOpen) ? 392 : (isSysOpen ? (sysContainer.implicitHeight + 52) : (isCalOpen ? (calCardCol.implicitHeight + 52) : (isHoverPreview ? (calPreviewBox.implicitHeight + 52) : 40)))
+					width: expandedKey !== "" ? 380 : (compactClockRow.implicitWidth + 28)
+					height: (isLauncherOpen || isOverviewOpen) ? 392 : (expandedKey !== "" ? Math.max(40, panelLoader.item ? panelLoader.item.contentH : 40) : 40)
 					radius: 20; color: root.withAlpha(root.bg, root.panelAlpha); clip: true
 					border.width: (isCalOpen || isSysOpen || isLauncherOpen || isOverviewOpen) ? 2 : (isHoverPreview || centerHover.hovered ? 1.5 : 1)
 					border.color: (isCalOpen || isSysOpen || isLauncherOpen || isOverviewOpen || isHoverPreview || centerHover.hovered) ? root.color4 : root.withAlpha(root.color4, 0.6)
@@ -1785,7 +1898,7 @@ ShellRoot {
 						}
 					}
 
-					// Animated Panel Content Container
+					// Lazy-Loaded Animated Panel Content Container
 					Item {
 						id: panelAnimWrap
 						anchors { top: centerPill.isOverviewOpen ? parent.top : topPillBar.bottom; bottom: parent.bottom; left: parent.left; right: parent.right }
@@ -1797,10 +1910,17 @@ ShellRoot {
 							NumberAnimation { target: panelAnimWrap; property: "panelOffsetY"; from: -6; to: 0; duration: root.animMs; easing.type: root.cfgIslandEasing }
 							NumberAnimation { target: panelAnimWrap; property: "panelOpacity"; from: 0.35; to: 1.0; duration: root.animMs; easing.type: Easing.OutQuad }
 						}
+						Loader {
+							id: panelLoader; anchors.fill: parent
+							sourceComponent: centerPill.expandedKey === "launcher" ? launcherPanelComp : (centerPill.expandedKey === "overview" ? overviewPanelComp : (centerPill.expandedKey === "cal" ? calPanelComp : (centerPill.expandedKey === "system" ? sysPanelComp : null)))
+						}
+					}
 
-						// App Launcher View
+					Component {
+						id: launcherPanelComp
 						ListView {
-							id: appListView; visible: centerPill.isLauncherOpen; anchors { fill: parent; margins: 10; topMargin: 6 }
+							readonly property real contentH: 392
+							anchors { fill: parent; margins: 10; topMargin: 6 }
 							clip: true; spacing: 4; model: root.filteredApps; currentIndex: root.selectedAppIndex
 							onCurrentIndexChanged: positionViewAtIndex(currentIndex, ListView.Contain)
 							QsText { anchors.centerIn: parent; visible: root.filteredApps.length === 0; text: "No matching applications"; color: root.color8 }
@@ -1821,223 +1941,20 @@ ShellRoot {
 								MouseArea { id: appMouse; anchors.fill: parent; hoverEnabled: true; onEntered: root.selectedAppIndex = index; onClicked: root.launchApp(modelData) }
 							}
 						}
+					}
 
-						// Calendar, Weather & Notifications View
+					Component {
+						id: overviewPanelComp
 						ColumnLayout {
-							id: calCardCol; visible: centerPill.isCalOrPrev
-							anchors { top: parent.top; left: parent.left; right: parent.right; leftMargin: 10; rightMargin: 10; topMargin: 2 } spacing: 8
-
-							QsCard {
-								id: calPreviewBox; visible: root.calSubmenu === ""; implicitHeight: calInnerCol.implicitHeight + 8
-								hovered: centerPill.isHoverPreview && calPrevMouse.containsMouse
-								ColumnLayout {
-									id: calInnerCol; anchors { left: parent.left; right: parent.right; top: parent.top; margins: 4 } spacing: 6
-									GridLayout {
-										Layout.fillWidth: true; columns: 7; rowSpacing: 4; columnSpacing: 4
-										Repeater { model: ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]; QsText { required property string modelData; Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; text: modelData; color: root.color8; font.pixelSize: 11; font.bold: true } }
-										Repeater {
-											model: root.calendarDays
-											Rectangle {
-												id: dayCell; required property var modelData
-												property bool hasEv: modelData.iso !== "" && root.calEvents[modelData.iso] !== undefined && root.calEvents[modelData.iso].length > 0
-												property bool isHov: modelData.day !== "" && dayMouse.containsMouse
-												Layout.fillWidth: true; implicitHeight: 28; radius: 7
-												color: modelData.today ? (isHov ? root.withAlpha(root.color4, 0.22) : root.color4) : (isHov ? root.color4 : "transparent")
-												border.width: (modelData.today && isHov) ? 1.5 : 0; border.color: root.color4
-												Behavior on color { ColorAnimation { duration: root.hoverMs } }
-												QsText { anchors { centerIn: parent; verticalCenterOffset: dayCell.hasEv ? -2 : 0 } text: modelData.day; color: modelData.today ? (dayCell.isHov ? root.color4 : root.bg) : (dayCell.isHov ? root.bg : root.fg); font.bold: modelData.today || dayCell.isHov; Behavior on color { ColorAnimation { duration: root.hoverMs } } }
-												Rectangle { visible: dayCell.hasEv; width: 4; height: 4; radius: 2; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 3 } color: (modelData.today && !dayCell.isHov) || (!modelData.today && dayCell.isHov) ? root.bg : root.color5 }
-												MouseArea {
-													id: dayMouse; anchors.fill: parent; enabled: centerPill.isCalOpen && modelData.day !== ""; hoverEnabled: enabled; acceptedButtons: Qt.LeftButton | Qt.RightButton
-													onContainsMouseChanged: { if (containsMouse) root.hoveredDateIso = modelData.iso; else if (root.hoveredDateIso === modelData.iso) root.hoveredDateIso = "" }
-													onClicked: mouse => { if (mouse.button === Qt.RightButton) root.setPanel("system"); else root.openDayView(modelData.iso) }
-												}
-											}
-										}
-									}
-								}
-								MouseArea { id: calPrevMouse; anchors.fill: parent; visible: centerPill.isHoverPreview; hoverEnabled: true; acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton; onClicked: mouse => { if (mouse.button === Qt.LeftButton) root.setPanel("calendar"); else if (mouse.button === Qt.RightButton) root.setPanel("system"); else if (mouse.button === Qt.MiddleButton) root.setPanel("launcher", true) } }
-							}
-
-							ColumnLayout {
-								visible: centerPill.isCalOpen && root.calSubmenu === "" && notifServer.trackedNotifications.values.length > 0
-								Layout.fillWidth: true; spacing: 6
-								RowLayout {
-									Layout.fillWidth: true
-									QsText { text: "Notifications (" + notifServer.trackedNotifications.values.length + ")"; font.bold: true; Layout.fillWidth: true }
-									QsChip { text: "Clear all"; textCol: root.color4; onChipClicked: btn => { if (btn === Qt.RightButton) root.setPanel("system"); else { let l = notifServer.trackedNotifications.values; for (let i = l.length - 1; i >= 0; i--) l[i].dismiss(); root.popupNotifications = [] } } }
-								}
-								ListView {
-									Layout.fillWidth: true; implicitHeight: Math.min(170, Math.max(54, contentHeight)); clip: true; spacing: 6; model: notifServer.trackedNotifications
-									delegate: QsCard {
-										required property var modelData; width: ListView.view.width; height: 54; radius: 12
-										RowLayout {
-											anchors.fill: parent; anchors.margins: 8
-											ColumnLayout {
-												Layout.fillWidth: true; spacing: 2
-												QsText { text: modelData.summary || "Notification"; color: root.color4; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
-												QsText { text: modelData.body || ""; font.pixelSize: 11; elide: Text.ElideRight; Layout.fillWidth: true }
-											}
-											QsChip { text: "✕"; implicitWidth: 22; implicitHeight: 22; fontSize: 11; boldText: false; textCol: root.color1; onChipClicked: modelData.dismiss() }
-										}
-									}
-								}
-							}
-
-							// Day Submenu (Appointments + Location + Weather Info + Weekly Forecast)
-							ColumnLayout {
-								id: daySubCol; visible: centerPill.isCalOpen && root.calSubmenu === "day"
-								Layout.fillWidth: true; spacing: 8
-								property bool isToday: root.selectedDateIso === root.todayIso
-								property var dayData: root.weatherDays[root.selectedDateIso] || null
-								property var dayEvs: root.calEvents[root.selectedDateIso] || []
-								property var nextDays: root.upcomingDays(root.selectedDateIso, root.weatherDays)
-
-								// 1. Appointments Box
-								QsCard {
-									implicitHeight: evInnerCol.implicitHeight + 14
-									hovered: !root.eventInputActive && evAddMouse.containsMouse
-									border.color: root.eventInputActive ? root.color4 : (hovered ? root.withAlpha(root.color4, 0.55) : root.cardBorderCol)
-									MouseArea { anchors.fill: parent }
-									ColumnLayout {
-										id: evInnerCol; anchors { top: parent.top; left: parent.left; right: parent.right; margins: 7 } spacing: 5
-										ListView {
-											visible: daySubCol.dayEvs.length > 0; Layout.fillWidth: true; implicitHeight: Math.min(80, contentHeight); clip: true; spacing: 4; model: daySubCol.dayEvs
-											delegate: Rectangle {
-												required property string modelData; required property int index
-												width: ListView.view.width; height: 24; radius: 7; color: root.subtleFill
-												RowLayout {
-													anchors { fill: parent; leftMargin: 8; rightMargin: 4 } spacing: 6
-													Rectangle { implicitWidth: 5; implicitHeight: 5; radius: 3; color: root.color5 }
-													QsText { text: modelData; font.pixelSize: 11; elide: Text.ElideRight; Layout.fillWidth: true }
-													QsChip { text: "✕"; implicitWidth: 18; implicitHeight: 18; fontSize: 9; boldText: false; bgCol: "transparent"; textCol: root.color1; onChipClicked: root.removeCalEvent(root.selectedDateIso, index) }
-												}
-											}
-										}
-										RowLayout {
-											Layout.fillWidth: true; spacing: 6
-											QsText { text: "󰃭"; color: root.color5; font.pixelSize: 14 }
-											Item {
-												Layout.fillWidth: true; implicitHeight: 24
-												QsText { anchors.fill: parent; verticalAlignment: Text.AlignVCenter; visible: eventAddInput.text === ""; text: "Add appointment..."; color: root.color8; font.pixelSize: 11; elide: Text.ElideRight }
-												TextInput {
-													id: eventAddInput; anchors.fill: parent; verticalAlignment: Text.AlignVCenter; color: root.fg; font.family: "JetBrainsMono Nerd Font"; font.pixelSize: 11; clip: true
-													Keys.onEscapePressed: { text = ""; root.eventInputActive = false }
-													onAccepted: { root.addCalEvent(root.selectedDateIso, text); text = ""; root.eventInputActive = false }
-												}
-												MouseArea { id: evAddMouse; anchors.fill: parent; visible: !root.eventInputActive; hoverEnabled: true; onClicked: { root.weatherLocPrompt = false; root.eventInputActive = true } }
-											}
-											QsChip { text: "+"; implicitWidth: 22; implicitHeight: 22; fontSize: 13; solidAccent: eventAddInput.text.trim() !== ""; bgCol: eventAddInput.text.trim() !== "" ? root.color4 : root.subtleFill; textCol: eventAddInput.text.trim() !== "" ? root.bg : root.color4; onChipClicked: { if (eventAddInput.text.trim() !== "") { root.addCalEvent(root.selectedDateIso, eventAddInput.text); eventAddInput.text = ""; root.eventInputActive = false } else { root.weatherLocPrompt = false; root.eventInputActive = true } } }
-										}
-									}
-								}
-
-								// 2. Inline Location Selector
-								QsInlineInput {
-									id: locInlineInput
-									displayText: root.weatherLoading ? "Updating location..." : root.weatherFullLoc; placeholder: "City name or leave empty for localizing"
-									editing: root.weatherLocPrompt
-									onEditRequested: { root.eventInputActive = false; root.weatherLocPrompt = true }
-									onCancelled: root.weatherLocPrompt = false
-									onSubmitted: val => root.applyWeatherLoc(val)
-								}
-
-								// 3. General Weather Info Card
-								QsCard {
-									implicitHeight: wInfoCol.implicitHeight + 16
-									ColumnLayout {
-										id: wInfoCol; anchors { top: parent.top; left: parent.left; right: parent.right; margins: 8 } spacing: 8
-										RowLayout {
-											Layout.fillWidth: true; spacing: 10
-											QsIconBox {
-												boxSize: 38; iconSize: 19; hovered: wRefMouse.containsMouse
-												icon: daySubCol.dayData ? (daySubCol.isToday ? root.weatherCurrent.icon : daySubCol.dayData.icon) : "󰖕"
-												baseBg: root.withAlpha(root.color4, 0.2); baseFg: root.color4; accentCol: root.color4
-												MouseArea { id: wRefMouse; anchors.fill: parent; hoverEnabled: true; onClicked: { root.weatherLoading = true; root.fetchWeather("") } }
-											}
-											ColumnLayout {
-												Layout.fillWidth: true; spacing: 1
-												QsText {
-													font.pixelSize: 13; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true
-													text: !daySubCol.dayData ? (daySubCol.isToday && root.weatherShort.includes("--") ? "Fetching weather..." : "Forecast unavailable") : (daySubCol.isToday ? (root.weatherCurrent.cond + "  •  " + root.weatherCurrent.temp) : (daySubCol.dayData.cond + "  •  " + daySubCol.dayData.max + " / " + daySubCol.dayData.min))
-												}
-												QsText {
-													color: root.color8; font.pixelSize: 10; elide: Text.ElideRight; Layout.fillWidth: true
-													text: !daySubCol.dayData ? "Forecast available for today and the next 13 days" : (daySubCol.isToday ? ("Feels " + root.weatherCurrent.feels + "  •  " + daySubCol.dayData.min + " / " + daySubCol.dayData.max) : ("Feels " + daySubCol.dayData.fmin + " / " + daySubCol.dayData.fmax))
-												}
-											}
-										}
-										GridLayout {
-											visible: daySubCol.dayData !== null; Layout.fillWidth: true; columns: 2; uniformCellWidths: true; rowSpacing: 6; columnSpacing: 6
-											Repeater {
-												model: !daySubCol.dayData ? [] : (daySubCol.isToday ? [
-													{ "i": "󰖝", "v": root.weatherCurrent.wind, "l": "Wind" },
-													{ "i": "󰖎", "v": root.weatherCurrent.hum, "l": "Humidity" },
-													{ "i": "󰖗", "v": root.weatherCurrent.precip, "l": "Precip / UV" },
-													{ "i": "󰥔", "v": root.weatherCurrent.press, "l": "Pressure" }
-												] : [
-													{ "i": "󰖝", "v": daySubCol.dayData.wind, "l": "Wind max" },
-													{ "i": "󰖗", "v": daySubCol.dayData.rain, "l": "Precip" },
-													{ "i": "󰖙", "v": daySubCol.dayData.uv, "l": "UV max" },
-													{ "i": "󰖜", "v": daySubCol.dayData.sun, "l": "Sun" }
-												])
-												Rectangle {
-													required property var modelData; Layout.fillWidth: true; Layout.preferredWidth: 1; implicitHeight: 36; radius: 10; color: root.subtleFill
-													RowLayout {
-														anchors { fill: parent; leftMargin: 8; rightMargin: 8 } spacing: 7
-														QsText { text: modelData.i; color: root.color4; font.pixelSize: 14 }
-														ColumnLayout {
-															Layout.fillWidth: true; spacing: 0
-															QsText { text: modelData.v; font.pixelSize: 10; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
-															QsText { text: modelData.l; color: root.color8; font.pixelSize: 9; elide: Text.ElideRight; Layout.fillWidth: true }
-														}
-													}
-												}
-											}
-										}
-									}
-									MouseArea { anchors.fill: parent; enabled: root.weatherLocPrompt || root.eventInputActive; onClicked: { root.weatherLocPrompt = false; root.eventInputActive = false } }
-								}
-
-								// 4. Weekly Forecast Card (days after selected day)
-								QsCard {
-									visible: daySubCol.nextDays.length > 0; implicitHeight: 86
-									RowLayout {
-										anchors { fill: parent; margins: 6 } spacing: 4
-										Repeater {
-											model: daySubCol.nextDays
-											Rectangle {
-												required property var modelData; Layout.fillWidth: true; Layout.fillHeight: true; radius: 10
-												color: fDayMouse.containsMouse ? root.color4 : root.subtleFill
-												Behavior on color { ColorAnimation { duration: root.hoverMs } }
-												ColumnLayout {
-													anchors.centerIn: parent; spacing: 2
-													QsText { Layout.alignment: Qt.AlignHCenter; text: modelData.label; color: fDayMouse.containsMouse ? root.bg : root.color8; font.pixelSize: 9; font.bold: true }
-													QsText { Layout.alignment: Qt.AlignHCenter; text: modelData.icon; color: fDayMouse.containsMouse ? root.bg : root.color4; font.pixelSize: 16 }
-													QsText { Layout.alignment: Qt.AlignHCenter; text: modelData.max; color: fDayMouse.containsMouse ? root.bg : root.fg; font.pixelSize: 10; font.bold: true }
-													QsText { Layout.alignment: Qt.AlignHCenter; text: modelData.min; color: fDayMouse.containsMouse ? root.withAlpha(root.bg, 0.8) : root.color8; font.pixelSize: 9 }
-												}
-												MouseArea {
-													id: fDayMouse; anchors.fill: parent; hoverEnabled: true
-													onClicked: { if (root.weatherLocPrompt || root.eventInputActive) { root.weatherLocPrompt = false; root.eventInputActive = false; return } root.openDayView(modelData.iso) }
-												}
-											}
-										}
-									}
-								}
-							}
-						}
-
-						// Workspace Windows Overview View
-						ColumnLayout {
-							visible: centerPill.isOverviewOpen; anchors { fill: parent; margins: 10 } spacing: 8
+							readonly property real contentH: 392
+							anchors { fill: parent; margins: 10 } spacing: 8
 							RowLayout {
 								Layout.fillWidth: true
 								QsText { text: "󰕰  Workspace Windows Overview"; color: root.color4; font.pixelSize: 13; font.bold: true; Layout.fillWidth: true }
 								QsText { text: root.overviewWindows.length + " open"; color: root.color8; font.pixelSize: 11 }
 							}
 							ListView {
-								Layout.fillWidth: true; Layout.fillHeight: true; clip: true; spacing: 6; model: centerPill.isOverviewOpen ? root.overviewWindows : []
+								Layout.fillWidth: true; Layout.fillHeight: true; clip: true; spacing: 6; model: root.overviewWindows
 								QsText { anchors.centerIn: parent; visible: root.overviewWindows.length === 0; text: "No open windows in workspaces"; color: root.color8 }
 								delegate: QsTile {
 									required property var modelData; width: ListView.view.width; implicitHeight: 46; radius: 12
@@ -2046,16 +1963,236 @@ ShellRoot {
 								}
 							}
 						}
+					}
 
-						// System Control Center View
+					Component {
+						id: calPanelComp
 						Item {
-							id: sysContainer; visible: centerPill.isSysOpen
-							anchors { top: parent.top; left: parent.left; right: parent.right; leftMargin: 10; rightMargin: 10; topMargin: 2 } implicitHeight: sysUnifiedCol.implicitHeight
+							readonly property real contentH: (centerPill.isCalOpen ? calCardCol.implicitHeight : calPreviewBox.implicitHeight) + 52
+							function focusPrompt() {
+								if (root.weatherLocPrompt) locInlineInput.focusInput()
+								else if (root.eventInputActive && !eventAddInput.activeFocus) eventAddInput.forceActiveFocus()
+							}
+							Connections {
+								target: root
+								function onEventInputActiveChanged() { if (!root.eventInputActive) eventAddInput.text = "" }
+								function onSelectedDateIsoChanged() { eventAddInput.text = "" }
+							}
+							ColumnLayout {
+								id: calCardCol
+								anchors { top: parent.top; left: parent.left; right: parent.right; leftMargin: 10; rightMargin: 10; topMargin: 2 } spacing: 8
+
+								QsCard {
+									id: calPreviewBox; visible: root.calSubmenu === ""; implicitHeight: calInnerCol.implicitHeight + 8
+									hovered: centerPill.isHoverPreview && calPrevMouse.containsMouse
+									ColumnLayout {
+										id: calInnerCol; anchors { left: parent.left; right: parent.right; top: parent.top; margins: 4 } spacing: 6
+										GridLayout {
+											Layout.fillWidth: true; columns: 7; rowSpacing: 4; columnSpacing: 4
+											Repeater { model: ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]; QsText { required property string modelData; Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; text: modelData; color: root.color8; font.pixelSize: 11; font.bold: true } }
+											Repeater {
+												model: root.calendarDays
+												Rectangle {
+													id: dayCell; required property var modelData
+													property bool hasEv: modelData.iso !== "" && root.calEvents[modelData.iso] !== undefined && root.calEvents[modelData.iso].length > 0
+													property bool isHov: modelData.day !== "" && dayMouse.containsMouse
+													Layout.fillWidth: true; implicitHeight: 28; radius: 7
+													color: modelData.today ? (isHov ? root.withAlpha(root.color4, 0.22) : root.color4) : (isHov ? root.color4 : "transparent")
+													border.width: (modelData.today && isHov) ? 1.5 : 0; border.color: root.color4
+													Behavior on color { ColorAnimation { duration: root.hoverMs } }
+													QsText { anchors { centerIn: parent; verticalCenterOffset: dayCell.hasEv ? -2 : 0 } text: modelData.day; color: modelData.today ? (dayCell.isHov ? root.color4 : root.bg) : (dayCell.isHov ? root.bg : root.fg); font.bold: modelData.today || dayCell.isHov; Behavior on color { ColorAnimation { duration: root.hoverMs } } }
+													Rectangle { visible: dayCell.hasEv; width: 4; height: 4; radius: 2; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 3 } color: (modelData.today && !dayCell.isHov) || (!modelData.today && dayCell.isHov) ? root.bg : root.color5 }
+													MouseArea {
+														id: dayMouse; anchors.fill: parent; enabled: centerPill.isCalOpen && modelData.day !== ""; hoverEnabled: enabled; acceptedButtons: Qt.LeftButton | Qt.RightButton
+														onContainsMouseChanged: { if (containsMouse) root.hoveredDateIso = modelData.iso; else if (root.hoveredDateIso === modelData.iso) root.hoveredDateIso = "" }
+														onClicked: mouse => { if (mouse.button === Qt.RightButton) root.setPanel("system"); else root.openDayView(modelData.iso) }
+													}
+												}
+											}
+										}
+									}
+									MouseArea { id: calPrevMouse; anchors.fill: parent; visible: centerPill.isHoverPreview; hoverEnabled: true; acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton; onClicked: mouse => { if (mouse.button === Qt.LeftButton) root.setPanel("calendar"); else if (mouse.button === Qt.RightButton) root.setPanel("system"); else if (mouse.button === Qt.MiddleButton) root.setPanel("launcher", true) } }
+								}
+
+								ColumnLayout {
+									visible: centerPill.isCalOpen && root.calSubmenu === "" && notifServer.trackedNotifications.values.length > 0
+									Layout.fillWidth: true; spacing: 6
+									RowLayout {
+										Layout.fillWidth: true
+										QsText { text: "Notifications (" + notifServer.trackedNotifications.values.length + ")"; font.bold: true; Layout.fillWidth: true }
+										QsChip { text: "Clear all"; textCol: root.color4; onChipClicked: btn => { if (btn === Qt.RightButton) root.setPanel("system"); else { let l = notifServer.trackedNotifications.values; for (let i = l.length - 1; i >= 0; i--) l[i].dismiss(); root.popupNotifications = [] } } }
+									}
+									ListView {
+										Layout.fillWidth: true; implicitHeight: Math.min(170, Math.max(54, contentHeight)); clip: true; spacing: 6; model: notifServer.trackedNotifications
+										delegate: QsCard {
+											required property var modelData; width: ListView.view.width; height: 54; radius: 12
+											RowLayout {
+												anchors.fill: parent; anchors.margins: 8
+												ColumnLayout {
+													Layout.fillWidth: true; spacing: 2
+													QsText { text: modelData.summary || "Notification"; color: root.color4; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
+													QsText { text: modelData.body || ""; font.pixelSize: 11; elide: Text.ElideRight; Layout.fillWidth: true }
+												}
+												QsChip { text: "✕"; implicitWidth: 22; implicitHeight: 22; fontSize: 11; boldText: false; textCol: root.color1; onChipClicked: modelData.dismiss() }
+											}
+										}
+									}
+								}
+
+								// Day Submenu (Appointments + Location + Weather Info + Weekly Forecast)
+								ColumnLayout {
+									id: daySubCol; visible: centerPill.isCalOpen && root.calSubmenu === "day"
+									Layout.fillWidth: true; spacing: 8
+									property bool isToday: root.selectedDateIso === root.todayIso
+									property var dayData: root.weatherDays[root.selectedDateIso] || null
+									property var dayEvs: root.calEvents[root.selectedDateIso] || []
+									property var nextDays: root.upcomingDays(root.selectedDateIso, root.weatherDays)
+
+									QsCard {
+										implicitHeight: evInnerCol.implicitHeight + 14
+										hovered: !root.eventInputActive && evAddMouse.containsMouse
+										border.color: root.eventInputActive ? root.color4 : (hovered ? root.withAlpha(root.color4, 0.55) : root.cardBorderCol)
+										MouseArea { anchors.fill: parent }
+										ColumnLayout {
+											id: evInnerCol; anchors { top: parent.top; left: parent.left; right: parent.right; margins: 7 } spacing: 5
+											ListView {
+												visible: daySubCol.dayEvs.length > 0; Layout.fillWidth: true; implicitHeight: Math.min(80, contentHeight); clip: true; spacing: 4; model: daySubCol.dayEvs
+												delegate: Rectangle {
+													required property string modelData; required property int index
+													width: ListView.view.width; height: 24; radius: 7; color: root.subtleFill
+													RowLayout {
+														anchors { fill: parent; leftMargin: 8; rightMargin: 4 } spacing: 6
+														Rectangle { implicitWidth: 5; implicitHeight: 5; radius: 3; color: root.color5 }
+														QsText { text: modelData; font.pixelSize: 11; elide: Text.ElideRight; Layout.fillWidth: true }
+														QsChip { text: "✕"; implicitWidth: 18; implicitHeight: 18; fontSize: 9; boldText: false; bgCol: "transparent"; textCol: root.color1; onChipClicked: root.removeCalEvent(root.selectedDateIso, index) }
+													}
+												}
+											}
+											RowLayout {
+												Layout.fillWidth: true; spacing: 6
+												QsText { text: "󰃭"; color: root.color5; font.pixelSize: 14 }
+												Item {
+													Layout.fillWidth: true; implicitHeight: 24
+													QsText { anchors.fill: parent; verticalAlignment: Text.AlignVCenter; visible: eventAddInput.text === ""; text: "Add appointment..."; color: root.color8; font.pixelSize: 11; elide: Text.ElideRight }
+													TextInput {
+														id: eventAddInput; anchors.fill: parent; verticalAlignment: Text.AlignVCenter; color: root.fg; font.family: "JetBrainsMono Nerd Font"; font.pixelSize: 11; clip: true
+														Keys.onEscapePressed: { text = ""; root.eventInputActive = false }
+														onAccepted: { root.addCalEvent(root.selectedDateIso, text); text = ""; root.eventInputActive = false }
+													}
+													MouseArea { id: evAddMouse; anchors.fill: parent; visible: !root.eventInputActive; hoverEnabled: true; onClicked: { root.weatherLocPrompt = false; root.eventInputActive = true } }
+												}
+												QsChip { text: "+"; implicitWidth: 22; implicitHeight: 22; fontSize: 13; solidAccent: eventAddInput.text.trim() !== ""; bgCol: eventAddInput.text.trim() !== "" ? root.color4 : root.subtleFill; textCol: eventAddInput.text.trim() !== "" ? root.bg : root.color4; onChipClicked: { if (eventAddInput.text.trim() !== "") { root.addCalEvent(root.selectedDateIso, eventAddInput.text); eventAddInput.text = ""; root.eventInputActive = false } else { root.weatherLocPrompt = false; root.eventInputActive = true } } }
+											}
+										}
+									}
+
+									QsInlineInput {
+										id: locInlineInput
+										displayText: root.weatherLoading ? "Updating location..." : root.weatherFullLoc; placeholder: "City name or leave empty for localizing"
+										editing: root.weatherLocPrompt
+										onEditRequested: { root.eventInputActive = false; root.weatherLocPrompt = true }
+										onCancelled: root.weatherLocPrompt = false
+										onSubmitted: val => root.applyWeatherLoc(val)
+									}
+
+									QsCard {
+										implicitHeight: wInfoCol.implicitHeight + 16
+										ColumnLayout {
+											id: wInfoCol; anchors { top: parent.top; left: parent.left; right: parent.right; margins: 8 } spacing: 8
+											RowLayout {
+												Layout.fillWidth: true; spacing: 10
+												QsIconBox {
+													boxSize: 38; iconSize: 19; hovered: wRefMouse.containsMouse
+													icon: daySubCol.dayData ? (daySubCol.isToday ? root.weatherCurrent.icon : daySubCol.dayData.icon) : "󰖕"
+													baseBg: root.withAlpha(root.color4, 0.2); baseFg: root.color4; accentCol: root.color4
+													MouseArea { id: wRefMouse; anchors.fill: parent; hoverEnabled: true; onClicked: { root.weatherLoading = true; root.fetchWeather("") } }
+												}
+												ColumnLayout {
+													Layout.fillWidth: true; spacing: 1
+													QsText {
+														font.pixelSize: 13; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true
+														text: !daySubCol.dayData ? (daySubCol.isToday && root.weatherShort.includes("--") ? "Fetching weather..." : "Forecast unavailable") : (daySubCol.isToday ? (root.weatherCurrent.cond + "  •  " + root.weatherCurrent.temp) : (daySubCol.dayData.cond + "  •  " + daySubCol.dayData.max + " / " + daySubCol.dayData.min))
+													}
+													QsText {
+														color: root.color8; font.pixelSize: 10; elide: Text.ElideRight; Layout.fillWidth: true
+														text: !daySubCol.dayData ? "Forecast available for today and the next 13 days" : (daySubCol.isToday ? ("Feels " + root.weatherCurrent.feels + "  •  " + daySubCol.dayData.min + " / " + daySubCol.dayData.max) : ("Feels " + daySubCol.dayData.fmin + " / " + daySubCol.dayData.fmax))
+													}
+												}
+											}
+											GridLayout {
+												visible: daySubCol.dayData !== null; Layout.fillWidth: true; columns: 2; uniformCellWidths: true; rowSpacing: 6; columnSpacing: 6
+												Repeater {
+													model: !daySubCol.dayData ? [] : (daySubCol.isToday ? [
+														{ "i": "󰖝", "v": root.weatherCurrent.wind, "l": "Wind" },
+														{ "i": "󰖎", "v": root.weatherCurrent.hum, "l": "Humidity" },
+														{ "i": "󰖗", "v": root.weatherCurrent.precip, "l": "Precip / UV" },
+														{ "i": "󰥔", "v": root.weatherCurrent.press, "l": "Pressure" }
+													] : [
+														{ "i": "󰖝", "v": daySubCol.dayData.wind, "l": "Wind max" },
+														{ "i": "󰖗", "v": daySubCol.dayData.rain, "l": "Precip" },
+														{ "i": "󰖙", "v": daySubCol.dayData.uv, "l": "UV max" },
+														{ "i": "󰖜", "v": daySubCol.dayData.sun, "l": "Sun" }
+													])
+													Rectangle {
+														required property var modelData; Layout.fillWidth: true; Layout.preferredWidth: 1; implicitHeight: 36; radius: 10; color: root.subtleFill
+														RowLayout {
+															anchors { fill: parent; leftMargin: 8; rightMargin: 8 } spacing: 7
+															QsText { text: modelData.i; color: root.color4; font.pixelSize: 14 }
+															ColumnLayout {
+																Layout.fillWidth: true; spacing: 0
+																QsText { text: modelData.v; font.pixelSize: 10; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
+																QsText { text: modelData.l; color: root.color8; font.pixelSize: 9; elide: Text.ElideRight; Layout.fillWidth: true }
+															}
+														}
+													}
+												}
+											}
+										}
+										MouseArea { anchors.fill: parent; enabled: root.weatherLocPrompt || root.eventInputActive; onClicked: { root.weatherLocPrompt = false; root.eventInputActive = false } }
+									}
+
+									QsCard {
+										visible: daySubCol.nextDays.length > 0; implicitHeight: 86
+										RowLayout {
+											anchors { fill: parent; margins: 6 } spacing: 4
+											Repeater {
+												model: daySubCol.nextDays
+												Rectangle {
+													required property var modelData; Layout.fillWidth: true; Layout.fillHeight: true; radius: 10
+													color: fDayMouse.containsMouse ? root.color4 : root.subtleFill
+													Behavior on color { ColorAnimation { duration: root.hoverMs } }
+													ColumnLayout {
+														anchors.centerIn: parent; spacing: 2
+														QsText { Layout.alignment: Qt.AlignHCenter; text: modelData.label; color: fDayMouse.containsMouse ? root.bg : root.color8; font.pixelSize: 9; font.bold: true }
+														QsText { Layout.alignment: Qt.AlignHCenter; text: modelData.icon; color: fDayMouse.containsMouse ? root.bg : root.color4; font.pixelSize: 16 }
+														QsText { Layout.alignment: Qt.AlignHCenter; text: modelData.max; color: fDayMouse.containsMouse ? root.bg : root.fg; font.pixelSize: 10; font.bold: true }
+														QsText { Layout.alignment: Qt.AlignHCenter; text: modelData.min; color: fDayMouse.containsMouse ? root.withAlpha(root.bg, 0.8) : root.color8; font.pixelSize: 9 }
+													}
+													MouseArea {
+														id: fDayMouse; anchors.fill: parent; hoverEnabled: true
+														onClicked: { if (root.weatherLocPrompt || root.eventInputActive) { root.weatherLocPrompt = false; root.eventInputActive = false; return } root.openDayView(modelData.iso) }
+													}
+												}
+											}
+										}
+									}
+								}
+							}
+						}
+					}
+
+					Component {
+						id: sysPanelComp
+						Item {
+							id: sysContainer
+							readonly property real contentH: sysUnifiedCol.implicitHeight + 52
 							property real viewOffset: 0; property real viewOpacity: 1.0
+							function focusPrompt() { if (root.wifiPromptSsid !== "") wifiPromptBox.focusInput() }
 							NumberAnimation { id: subSlideAnim; target: sysContainer; property: "viewOffset"; to: 0; duration: root.cfgSubmenuAnimStyle === "slide" ? root.subAnimMs : 0; easing.type: Easing.OutQuad }
 							NumberAnimation { id: subFadeAnim; target: sysContainer; property: "viewOpacity"; from: 0.35; to: 1.0; duration: root.subAnimMs; easing.type: Easing.OutQuad }
 							Connections {
 								target: root
+								function onWifiPromptSsidChanged() { wifiPromptBox.clearText() }
 								function onSysSubmenuChanged() {
 									if (root.subAnimMs <= 0) { sysContainer.viewOffset = 0; sysContainer.viewOpacity = 1.0; return }
 									subFadeAnim.restart()
@@ -2063,18 +2200,19 @@ ShellRoot {
 								}
 							}
 							ColumnLayout {
-								id: sysUnifiedCol; opacity: sysContainer.viewOpacity; transform: Translate { x: sysContainer.viewOffset } anchors { left: parent.left; right: parent.right } spacing: 6
+								id: sysUnifiedCol; opacity: sysContainer.viewOpacity; transform: Translate { x: sysContainer.viewOffset }
+								anchors { top: parent.top; left: parent.left; right: parent.right; leftMargin: 10; rightMargin: 10; topMargin: 2 } spacing: 6
 
 								// QuickTiles Grid
 								GridLayout {
 									visible: root.sysSubmenu === ""; Layout.fillWidth: true; columns: 2; uniformCellWidths: true; rowSpacing: 8; columnSpacing: 8
 									Repeater {
-										model: [
+										model: root.sysSubmenu === "" ? [
 											{ "key": "net", "title": "Network", "icon": root.ethConnected ? "󰈀" : (root.wifiEnabled ? "󰤨" : "󰤭"), "sub": root.netName, "act": root.ethConnected || (root.wifiEnabled && root.netName !== "Offline"), "col": root.color4, "scol": root.color8 },
 											{ "key": "bt", "title": "Bluetooth", "icon": "", "sub": root.btName, "act": root.btEnabled, "col": root.color4, "scol": root.color8 },
 											{ "key": "tray", "title": "App Tray", "icon": SystemTray.items.values.length.toString(), "sub": SystemTray.items.values.length > 0 ? (SystemTray.items.values.length + " active") : "Empty", "act": SystemTray.items.values.length > 0, "col": root.color4, "scol": root.color8 },
 											{ "key": "battery", "title": root.hasBattery ? "Battery" : "Power", "icon": root.hasBattery ? (root.batCharging ? "󰂄" : (root.onBattery ? "󰁹" : "󰚥")) : "󰚥", "sub": root.hasBattery ? (root.batPct + "% • " + (root.batCharging ? "Charging" : (root.onBattery ? root.pwrProfileLabel(root.pwrCfg.bat.profile) : "AC • " + root.pwrProfileLabel(root.pwrCfg.ac.profile)))) : (root.pwrProfileLabel(root.pwrCfg.ac.profile) + " • AC"), "act": true, "col": root.withAlpha(root.color2, 0.25), "scol": root.color2 }
-										]
+										] : []
 										QsTile {
 											required property var modelData; Layout.preferredWidth: 1; implicitHeight: 54; splitIconClick: modelData.key === "net" || modelData.key === "bt"
 											icon: modelData.icon; title: modelData.title; sub: modelData.sub; active: modelData.act; accentCol: modelData.col; subCol: modelData.scol
@@ -2154,10 +2292,10 @@ ShellRoot {
 								GridLayout {
 									visible: root.sysSubmenu === "appearance"; Layout.fillWidth: true; columns: 2; uniformCellWidths: true; rowSpacing: 8; columnSpacing: 8
 									Repeater {
-										model: [
+										model: root.sysSubmenu === "appearance" ? [
 											{ "key": "blur", "title": "UI Blur", "icon": "󰂵", "sub": root.isVM ? "Disabled in VM" : (root.blurActive ? "Glass Active" : "Solid Off"), "on": root.blurActive, "col": root.color5 },
 											{ "key": "anim", "title": "Animations", "icon": "󰠠", "sub": root.animActive ? ("Smooth (" + root.cfgIslandAnimMs + "ms)") : "Instant (0ms)", "on": root.animActive, "col": root.color4 }
-										]
+										] : []
 										QsTile { required property var modelData; Layout.preferredWidth: 1; implicitHeight: 54; icon: modelData.icon; title: modelData.title; sub: modelData.sub; active: modelData.on; accentCol: modelData.col; onTileClicked: { if (modelData.key === "blur") root.toggleUiBlur(); else root.toggleUiAnimations() } }
 									}
 								}
@@ -2170,7 +2308,7 @@ ShellRoot {
 									onTileClicked: root.toggleWallpaperMode()
 								}
 
-								// Battery & Power Submenu (Battery Metric + On Battery / On AC Power Cards)
+								// Battery & Power Submenu (Display-Style Flat Cards)
 								QsScrollCol {
 									visible: root.sysSubmenu === "battery"; maxHeight: 440; spacing: 8
 									QsMetricCard {
@@ -2192,182 +2330,60 @@ ShellRoot {
 											id: pwrCard; required property var modelData
 											property string srcKey: modelData.key
 											property var cfg: root.pwrCfg[srcKey]
-											property bool isOpen: root.expandedPwrCard === srcKey
 											property string openMenu: root.expandedPwrMenu.startsWith(srcKey + ":") ? root.expandedPwrMenu.substring(srcKey.length + 1) : ""
 											function toggleMenu(m) { let id = srcKey + ":" + m; root.expandedPwrMenu = (root.expandedPwrMenu === id ? "" : id) }
-											implicitHeight: pwrCardCol.implicitHeight + 14
+											implicitHeight: pwrCardCol.implicitHeight + 16
 											highlighted: modelData.active; accentCol: modelData.col
-											hovered: pwrHdrMouse.containsMouse
 
 											ColumnLayout {
-												id: pwrCardCol; anchors { top: parent.top; left: parent.left; right: parent.right; margins: 7 } spacing: 6
-												Item {
-													Layout.fillWidth: true; implicitHeight: 34
-													RowLayout {
-														anchors.fill: parent; spacing: 8
-														QsIconBox { boxSize: 30; iconSize: 14; icon: pwrCard.modelData.icon; active: pwrCard.modelData.active; accentCol: pwrCard.modelData.col; hovered: pwrHdrMouse.containsMouse }
-														ColumnLayout {
-															Layout.fillWidth: true; spacing: 0
-															QsText { text: pwrCard.modelData.title; font.bold: true; Layout.fillWidth: true; elide: Text.ElideRight }
-															QsText { text: root.pwrProfileLabel(pwrCard.cfg.profile) + " • " + root.pwrMinLabel(pwrCard.cfg.screenOffMin) + " • " + root.pwrSleepSummary(pwrCard.cfg); color: root.color8; font.pixelSize: 10; Layout.fillWidth: true; elide: Text.ElideRight }
-														}
-														QsText { visible: root.hasBattery && pwrCard.modelData.active; text: "Active"; color: pwrCard.modelData.col; font.pixelSize: 10; font.bold: true }
-														QsText { text: pwrCard.isOpen ? "󰅃" : "󰅀"; color: root.color4; font.pixelSize: 13 }
-													}
-													MouseArea {
-														id: pwrHdrMouse; anchors.fill: parent; hoverEnabled: true
-														onClicked: {
-															root.expandedPwrMenu = ""
-															root.expandedPwrCard = (pwrCard.isOpen ? "" : pwrCard.srcKey)
-														}
-													}
+												id: pwrCardCol; anchors { top: parent.top; left: parent.left; right: parent.right; margins: 8 } spacing: 6
+												RowLayout {
+													Layout.fillWidth: true; spacing: 8
+													QsIconBox { boxSize: 28; iconSize: 14; icon: pwrCard.modelData.icon; active: pwrCard.modelData.active; accentCol: pwrCard.modelData.col }
+													QsText { text: pwrCard.modelData.title; font.bold: true; Layout.fillWidth: true; elide: Text.ElideRight }
+													QsText { visible: root.hasBattery && pwrCard.modelData.active; text: "Active"; color: pwrCard.modelData.col; font.pixelSize: 10; font.bold: true }
 												}
-
-												ColumnLayout {
-													visible: pwrCard.isOpen; Layout.fillWidth: true; spacing: 4
-
-													// 1. Performance Profile Dropdown
-													Rectangle {
-														Layout.fillWidth: true; implicitHeight: 28; radius: 8
-														color: pwrProfMouse.containsMouse ? root.subtleFillHover : "transparent"
-														Behavior on color { ColorAnimation { duration: root.hoverMs } }
-														RowLayout {
-															anchors { fill: parent; leftMargin: 6; rightMargin: 6 }
-															QsText { text: "Performance"; color: pwrProfMouse.containsMouse ? root.fg : root.color8; font.pixelSize: 11; font.bold: true; Layout.fillWidth: true }
-															RowLayout { spacing: 6; QsText { text: root.pwrProfileLabel(pwrCard.cfg.profile); font.pixelSize: 11; font.bold: true } QsText { text: pwrCard.openMenu === "prof" ? "󰅃" : "󰅀"; color: root.color4; font.pixelSize: 13 } }
-														}
-														MouseArea { id: pwrProfMouse; anchors.fill: parent; hoverEnabled: true; onClicked: pwrCard.toggleMenu("prof") }
-													}
-													ColumnLayout {
-														visible: pwrCard.openMenu === "prof"; Layout.fillWidth: true; spacing: 4
-														Repeater {
-															model: pwrCard.openMenu === "prof" ? [
-																{ "v": "quiet", "l": "Quiet (Power Saver)" },
-																{ "v": "balanced", "l": "Balanced" },
-																{ "v": "performance", "l": "Performance" }
-															] : []
-															Rectangle {
-																required property var modelData; property bool isCur: pwrCard.cfg.profile === modelData.v
-																Layout.fillWidth: true; implicitHeight: 28; radius: 8
-																color: pwrProfOptMouse.containsMouse ? root.color4 : (isCur ? root.withAlpha(root.color4, 0.25) : root.subtleFill)
-																border.width: isCur && !pwrProfOptMouse.containsMouse ? 1 : 0; border.color: root.color4
-																Behavior on color { ColorAnimation { duration: root.hoverMs } }
-																RowLayout {
-																	anchors { fill: parent; leftMargin: 8; rightMargin: 8 }
-																	QsText { text: modelData.l; color: pwrProfOptMouse.containsMouse ? root.bg : (parent.parent.isCur ? root.color4 : root.fg); font.pixelSize: 11; font.bold: parent.parent.isCur || pwrProfOptMouse.containsMouse; Layout.fillWidth: true; Behavior on color { ColorAnimation { duration: root.hoverMs } } }
-																	QsText { visible: parent.parent.isCur; text: "Active"; color: pwrProfOptMouse.containsMouse ? root.bg : root.color2; font.pixelSize: 10; font.bold: true }
-																}
-																MouseArea { id: pwrProfOptMouse; anchors.fill: parent; hoverEnabled: true; onClicked: { root.updatePowerSetting(pwrCard.srcKey, "profile", modelData.v, true, false); root.expandedPwrMenu = "" } }
-															}
-														}
-													}
-
-													// 2. Screen Off Dropdown
-													Rectangle {
-														Layout.fillWidth: true; implicitHeight: 28; radius: 8
-														color: pwrScrMouse.containsMouse ? root.subtleFillHover : "transparent"
-														Behavior on color { ColorAnimation { duration: root.hoverMs } }
-														RowLayout {
-															anchors { fill: parent; leftMargin: 6; rightMargin: 6 }
-															QsText { text: "Screen Off"; color: pwrScrMouse.containsMouse ? root.fg : root.color8; font.pixelSize: 11; font.bold: true; Layout.fillWidth: true }
-															RowLayout { spacing: 6; QsText { text: root.pwrMinLabel(pwrCard.cfg.screenOffMin); font.pixelSize: 11; font.bold: true } QsText { text: pwrCard.openMenu === "screen" ? "󰅃" : "󰅀"; color: root.color4; font.pixelSize: 13 } }
-														}
-														MouseArea { id: pwrScrMouse; anchors.fill: parent; hoverEnabled: true; onClicked: pwrCard.toggleMenu("screen") }
-													}
-													RowLayout {
-														visible: pwrCard.openMenu === "screen"; Layout.fillWidth: true; spacing: 4
-														Repeater {
-															model: pwrCard.openMenu === "screen" ? [2, 5, 10, 15, 30, 0] : []
-															Rectangle {
-																id: scrOptChip; required property int modelData; property bool isCur: pwrCard.cfg.screenOffMin === modelData
-																Layout.fillWidth: true; implicitHeight: 26; radius: 8
-																color: isCur ? (pwrScrOptMouse.containsMouse ? root.withAlpha(root.color2, 0.22) : root.color2) : (pwrScrOptMouse.containsMouse ? root.color2 : root.subtleFill)
-																border.width: (isCur && pwrScrOptMouse.containsMouse) ? 1 : 0; border.color: root.color2
-																Behavior on color { ColorAnimation { duration: root.hoverMs } }
-																QsText { anchors.centerIn: parent; text: scrOptChip.modelData === 0 ? "Off" : (scrOptChip.modelData + "m"); color: scrOptChip.isCur ? (pwrScrOptMouse.containsMouse ? root.color2 : root.bg) : (pwrScrOptMouse.containsMouse ? root.bg : root.fg); font.pixelSize: 10; font.bold: true; Behavior on color { ColorAnimation { duration: root.hoverMs } } }
-																MouseArea { id: pwrScrOptMouse; anchors.fill: parent; hoverEnabled: true; onClicked: { root.updatePowerSetting(pwrCard.srcKey, "screenOffMin", scrOptChip.modelData, false, true); root.expandedPwrMenu = "" } }
-															}
-														}
-													}
-
-													// 3. Auto Sleep Action + Delay Dropdown
-													Rectangle {
-														Layout.fillWidth: true; implicitHeight: 28; radius: 8
-														color: pwrSlpMouse.containsMouse ? root.subtleFillHover : "transparent"
-														Behavior on color { ColorAnimation { duration: root.hoverMs } }
-														RowLayout {
-															anchors { fill: parent; leftMargin: 6; rightMargin: 6 }
-															QsText { text: "Auto Sleep"; color: pwrSlpMouse.containsMouse ? root.fg : root.color8; font.pixelSize: 11; font.bold: true; Layout.fillWidth: true }
-															RowLayout { spacing: 6; QsText { text: root.pwrSleepSummary(pwrCard.cfg); font.pixelSize: 11; font.bold: true } QsText { text: pwrCard.openMenu === "sleep" ? "󰅃" : "󰅀"; color: root.color4; font.pixelSize: 13 } }
-														}
-														MouseArea { id: pwrSlpMouse; anchors.fill: parent; hoverEnabled: true; onClicked: pwrCard.toggleMenu("sleep") }
-													}
-													ColumnLayout {
-														visible: pwrCard.openMenu === "sleep"; Layout.fillWidth: true; spacing: 4
-														Repeater {
-															model: pwrCard.openMenu === "sleep" ? (root.canHibernate ? ["suspend", "hibernate", "suspend-then-hibernate", "none"] : ["suspend", "none"]) : []
-															Rectangle {
-																required property string modelData; property bool isCur: pwrCard.cfg.sleepAction === modelData
-																Layout.fillWidth: true; implicitHeight: 28; radius: 8
-																color: pwrSlpActMouse.containsMouse ? root.color4 : (isCur ? root.withAlpha(root.color4, 0.25) : root.subtleFill)
-																border.width: isCur && !pwrSlpActMouse.containsMouse ? 1 : 0; border.color: root.color4
-																Behavior on color { ColorAnimation { duration: root.hoverMs } }
-																RowLayout {
-																	anchors { fill: parent; leftMargin: 8; rightMargin: 8 }
-																	QsText { text: root.pwrActionLabel(modelData, false); color: pwrSlpActMouse.containsMouse ? root.bg : (parent.parent.isCur ? root.color4 : root.fg); font.pixelSize: 11; font.bold: parent.parent.isCur || pwrSlpActMouse.containsMouse; Layout.fillWidth: true; Behavior on color { ColorAnimation { duration: root.hoverMs } } }
-																	QsText { visible: parent.parent.isCur; text: "Active"; color: pwrSlpActMouse.containsMouse ? root.bg : root.color2; font.pixelSize: 10; font.bold: true }
-																}
-																MouseArea { id: pwrSlpActMouse; anchors.fill: parent; hoverEnabled: true; onClicked: { root.updatePowerSetting(pwrCard.srcKey, "sleepAction", modelData, false, true); if (modelData === "none") root.expandedPwrMenu = "" } }
-															}
-														}
-														RowLayout {
-															visible: pwrCard.cfg.sleepAction !== "none"; Layout.fillWidth: true; spacing: 5
-															Repeater {
-																model: (pwrCard.openMenu === "sleep" && pwrCard.cfg.sleepAction !== "none") ? [5, 10, 15, 30, 60] : []
-																Rectangle {
-																	id: slpMinChip; required property int modelData; property bool isCur: pwrCard.cfg.sleepMin === modelData
-																	Layout.fillWidth: true; implicitHeight: 26; radius: 8
-																	color: isCur ? (pwrSlpMinMouse.containsMouse ? root.withAlpha(root.color2, 0.22) : root.color2) : (pwrSlpMinMouse.containsMouse ? root.color2 : root.subtleFill)
-																	border.width: (isCur && pwrSlpMinMouse.containsMouse) ? 1 : 0; border.color: root.color2
-																	Behavior on color { ColorAnimation { duration: root.hoverMs } }
-																	QsText { anchors.centerIn: parent; text: slpMinChip.modelData + "m"; color: slpMinChip.isCur ? (pwrSlpMinMouse.containsMouse ? root.color2 : root.bg) : (pwrSlpMinMouse.containsMouse ? root.bg : root.fg); font.pixelSize: 10; font.bold: true; Behavior on color { ColorAnimation { duration: root.hoverMs } } }
-																	MouseArea { id: pwrSlpMinMouse; anchors.fill: parent; hoverEnabled: true; onClicked: { root.updatePowerSetting(pwrCard.srcKey, "sleepMin", slpMinChip.modelData, false, true); root.expandedPwrMenu = "" } }
-																}
-															}
-														}
-													}
-
-													// 4. Lid Close Action Dropdown (Laptops only)
-													Rectangle {
-														visible: root.hasBattery; Layout.fillWidth: true; implicitHeight: 28; radius: 8
-														color: pwrLidMouse.containsMouse ? root.subtleFillHover : "transparent"
-														Behavior on color { ColorAnimation { duration: root.hoverMs } }
-														RowLayout {
-															anchors { fill: parent; leftMargin: 6; rightMargin: 6 }
-															QsText { text: "Lid Close"; color: pwrLidMouse.containsMouse ? root.fg : root.color8; font.pixelSize: 11; font.bold: true; Layout.fillWidth: true }
-															RowLayout { spacing: 6; QsText { text: root.pwrActionLabel(pwrCard.cfg.lid, false); font.pixelSize: 11; font.bold: true } QsText { text: pwrCard.openMenu === "lid" ? "󰅃" : "󰅀"; color: root.color4; font.pixelSize: 13 } }
-														}
-														MouseArea { id: pwrLidMouse; anchors.fill: parent; hoverEnabled: true; onClicked: pwrCard.toggleMenu("lid") }
-													}
-													ColumnLayout {
-														visible: root.hasBattery && pwrCard.openMenu === "lid"; Layout.fillWidth: true; spacing: 4
-														Repeater {
-															model: (root.hasBattery && pwrCard.openMenu === "lid") ? (root.canHibernate ? ["suspend", "hibernate", "suspend-then-hibernate", "lock", "ignore"] : ["suspend", "lock", "ignore"]) : []
-															Rectangle {
-																required property string modelData; property bool isCur: pwrCard.cfg.lid === modelData
-																Layout.fillWidth: true; implicitHeight: 28; radius: 8
-																color: pwrLidOptMouse.containsMouse ? root.color4 : (isCur ? root.withAlpha(root.color4, 0.25) : root.subtleFill)
-																border.width: isCur && !pwrLidOptMouse.containsMouse ? 1 : 0; border.color: root.color4
-																Behavior on color { ColorAnimation { duration: root.hoverMs } }
-																RowLayout {
-																	anchors { fill: parent; leftMargin: 8; rightMargin: 8 }
-																	QsText { text: root.pwrActionLabel(modelData, false); color: pwrLidOptMouse.containsMouse ? root.bg : (parent.parent.isCur ? root.color4 : root.fg); font.pixelSize: 11; font.bold: parent.parent.isCur || pwrLidOptMouse.containsMouse; Layout.fillWidth: true; Behavior on color { ColorAnimation { duration: root.hoverMs } } }
-																	QsText { visible: parent.parent.isCur; text: "Active"; color: pwrLidOptMouse.containsMouse ? root.bg : root.color2; font.pixelSize: 10; font.bold: true }
-																}
-																MouseArea { id: pwrLidOptMouse; anchors.fill: parent; hoverEnabled: true; onClicked: { root.updatePowerSetting(pwrCard.srcKey, "lid", modelData, true, false); root.expandedPwrMenu = "" } }
-															}
-														}
-													}
+												QsChipBar {
+													options: [{ "v": "quiet", "l": "Quiet" }, { "v": "balanced", "l": "Balanced" }, { "v": "performance", "l": "Performance" }]
+													currentVal: pwrCard.cfg.profile; accentCol: pwrCard.modelData.col
+													onPicked: val => root.updatePowerSetting(pwrCard.srcKey, "profile", val, true, false)
+												}
+												QsDropHeader {
+													label: "Screen Off"; value: root.pwrMinLabel(pwrCard.cfg.screenOffMin)
+													expanded: pwrCard.openMenu === "screen"
+													onToggled: pwrCard.toggleMenu("screen")
+												}
+												QsChipBar {
+													visible: pwrCard.openMenu === "screen"
+													options: pwrCard.openMenu === "screen" ? [{ "v": 2, "l": "2m" }, { "v": 5, "l": "5m" }, { "v": 10, "l": "10m" }, { "v": 15, "l": "15m" }, { "v": 30, "l": "30m" }, { "v": 0, "l": "Off" }] : []
+													currentVal: pwrCard.cfg.screenOffMin; numericMatch: true
+													onPicked: val => { root.updatePowerSetting(pwrCard.srcKey, "screenOffMin", val, false, true); root.expandedPwrMenu = "" }
+												}
+												QsDropHeader {
+													label: "Auto Sleep"; value: root.pwrSleepSummary(pwrCard.cfg)
+													expanded: pwrCard.openMenu === "sleep"
+													onToggled: pwrCard.toggleMenu("sleep")
+												}
+												QsOptList {
+													visible: pwrCard.openMenu === "sleep"; currentVal: pwrCard.cfg.sleepAction
+													options: pwrCard.openMenu === "sleep" ? (root.canHibernate ? ["suspend", "hibernate", "suspend-then-hibernate", "none"] : ["suspend", "none"]).map(a => ({ "v": a, "l": root.pwrActionLabel(a, false) })) : []
+													onPicked: val => { root.updatePowerSetting(pwrCard.srcKey, "sleepAction", val, false, true); if (val === "none") root.expandedPwrMenu = "" }
+												}
+												QsChipBar {
+													visible: pwrCard.openMenu === "sleep" && pwrCard.cfg.sleepAction !== "none"
+													options: (pwrCard.openMenu === "sleep" && pwrCard.cfg.sleepAction !== "none") ? [{ "v": 5, "l": "5m" }, { "v": 10, "l": "10m" }, { "v": 15, "l": "15m" }, { "v": 30, "l": "30m" }, { "v": 60, "l": "60m" }] : []
+													currentVal: pwrCard.cfg.sleepMin; numericMatch: true
+													onPicked: val => { root.updatePowerSetting(pwrCard.srcKey, "sleepMin", val, false, true); root.expandedPwrMenu = "" }
+												}
+												QsDropHeader {
+													visible: root.hasBattery; label: "Lid Close"; value: root.pwrActionLabel(pwrCard.cfg.lid, false)
+													expanded: pwrCard.openMenu === "lid"
+													onToggled: pwrCard.toggleMenu("lid")
+												}
+												QsOptList {
+													visible: root.hasBattery && pwrCard.openMenu === "lid"; currentVal: pwrCard.cfg.lid
+													options: (root.hasBattery && pwrCard.openMenu === "lid") ? (root.canHibernate ? ["suspend", "hibernate", "suspend-then-hibernate", "lock", "ignore"] : ["suspend", "lock", "ignore"]).map(a => ({ "v": a, "l": root.pwrActionLabel(a, false) })) : []
+													onPicked: val => { root.updatePowerSetting(pwrCard.srcKey, "lid", val, true, false); root.expandedPwrMenu = "" }
 												}
 											}
 										}
@@ -2431,56 +2447,22 @@ ShellRoot {
 														onBarPressed: (btn, r) => { if (r >= 0) root.setBrightness(r * 100, false) }
 														onBarMoved: r => root.setBrightness(r * 100, false)
 													}
-													RowLayout {
-														Layout.fillWidth: true; spacing: 6
-														Repeater {
-															model: ["1.0", "1.25", "1.5", "1.75", "2.0"]
-															Rectangle {
-																id: scaleChip; required property string modelData
-																property bool activeScale: parseFloat(monCard.modelData.scale) === parseFloat(modelData)
-																Layout.fillWidth: true; implicitHeight: 26; radius: 8
-																color: activeScale ? (scaleMouse.containsMouse ? root.withAlpha(root.color2, 0.22) : root.color2) : (scaleMouse.containsMouse ? root.color2 : root.subtleFill)
-																border.width: (activeScale && scaleMouse.containsMouse) ? 1 : 0; border.color: root.color2
-																Behavior on color { ColorAnimation { duration: root.hoverMs } }
-																QsText { anchors.centerIn: parent; text: scaleChip.modelData + "x"; color: scaleChip.activeScale ? (scaleMouse.containsMouse ? root.color2 : root.bg) : (scaleMouse.containsMouse ? root.bg : root.fg); font.pixelSize: 11; font.bold: true; Behavior on color { ColorAnimation { duration: root.hoverMs } } }
-																MouseArea { id: scaleMouse; anchors.fill: parent; hoverEnabled: true; onClicked: root.setMonitor(monCard.modelData, "", scaleChip.modelData) }
-															}
-														}
+													QsChipBar {
+														options: [{ "v": "1.0", "l": "1.0x" }, { "v": "1.25", "l": "1.25x" }, { "v": "1.5", "l": "1.5x" }, { "v": "1.75", "l": "1.75x" }, { "v": "2.0", "l": "2.0x" }]
+														currentVal: monCard.modelData.scale; numericMatch: true; fontSize: 11
+														onPicked: val => root.setMonitor(monCard.modelData, "", val)
 													}
-													Rectangle {
-														Layout.fillWidth: true; implicitHeight: 28; radius: 8
-														color: resHdrMouse.containsMouse ? root.subtleFillHover : "transparent"
-														Behavior on color { ColorAnimation { duration: root.hoverMs } }
-														RowLayout {
-															anchors { fill: parent; leftMargin: 4; rightMargin: 4 }
-															QsText { text: "Resolution"; color: resHdrMouse.containsMouse ? root.fg : root.color8; font.pixelSize: 11; font.bold: true; Layout.fillWidth: true }
-															RowLayout { spacing: 6; QsText { text: root.fmtMode(monCard.modelData.curMode); font.pixelSize: 11; font.bold: true } QsText { text: "󰅀"; color: root.color4; font.pixelSize: 13 } }
-														}
-														MouseArea { id: resHdrMouse; anchors.fill: parent; hoverEnabled: true; onClicked: root.expandedResMon = (root.expandedResMon === monCard.modelData.name ? "" : monCard.modelData.name) }
+													QsDropHeader {
+														label: "Resolution"; value: root.fmtMode(monCard.modelData.curMode)
+														expanded: root.expandedResMon === monCard.modelData.name
+														onToggled: root.expandedResMon = (root.expandedResMon === monCard.modelData.name ? "" : monCard.modelData.name)
 													}
 													QsScrollCol {
 														visible: root.expandedResMon === monCard.modelData.name; maxHeight: 180; spacing: 4
-														Repeater {
-															model: monCard.modelData.modes
-															Rectangle {
-																id: modeRow; required property string modelData; property bool isCurrent: modelData === monCard.modelData.curMode
-																Layout.fillWidth: true; implicitHeight: 30; radius: 8
-																color: modeMouse.containsMouse ? root.color4 : (isCurrent ? root.withAlpha(root.color4, 0.25) : root.subtleFill)
-																border.width: isCurrent && !modeMouse.containsMouse ? 1 : 0; border.color: root.color4
-																Behavior on color { ColorAnimation { duration: root.hoverMs } }
-																RowLayout {
-																	anchors.fill: parent; anchors.margins: 6
-																	QsText { text: root.fmtMode(modeRow.modelData); color: modeMouse.containsMouse ? root.bg : (modeRow.isCurrent ? root.color4 : root.fg); font.pixelSize: 11; font.bold: modeRow.isCurrent || modeMouse.containsMouse; Layout.fillWidth: true; Behavior on color { ColorAnimation { duration: root.hoverMs } } }
-																	QsText { visible: modeRow.isCurrent; text: "Active"; color: modeMouse.containsMouse ? root.bg : root.color2; font.pixelSize: 10; font.bold: true }
-																}
-																MouseArea {
-																	id: modeMouse; anchors.fill: parent; hoverEnabled: true
-																	onClicked: {
-																		root.setMonitor(monCard.modelData, modeRow.modelData, "")
-																		root.expandedResMon = ""
-																	}
-																}
-															}
+														QsOptList {
+															rowHeight: 30; currentVal: monCard.modelData.curMode
+															options: root.expandedResMon === monCard.modelData.name ? monCard.modelData.modes.map(m => ({ "v": m, "l": root.fmtMode(m) })) : []
+															onPicked: val => { root.setMonitor(monCard.modelData, val, ""); root.expandedResMon = "" }
 														}
 													}
 												}
@@ -2537,7 +2519,7 @@ ShellRoot {
 												RowLayout {
 													anchors { fill: parent; leftMargin: 4; rightMargin: 4 }
 													QsText { text: wirelessCol.isNet ? "Saved Networks" : "Paired Devices"; color: savedHdrMouse.containsMouse ? root.fg : root.color8; font.pixelSize: 11; font.bold: true; Layout.fillWidth: true }
-													RowLayout { spacing: 6; QsText { text: wirelessCol.savedList.length + " saved"; font.pixelSize: 11; font.bold: true } QsText { text: "󰅀"; color: root.color4; font.pixelSize: 13 } }
+													RowLayout { spacing: 6; QsText { text: wirelessCol.savedList.length + " saved"; font.pixelSize: 11; font.bold: true } QsText { text: root.showSavedList ? "󰅃" : "󰅀"; color: root.color4; font.pixelSize: 13 } }
 												}
 												MouseArea { id: savedHdrMouse; anchors.fill: parent; hoverEnabled: true; onClicked: root.showSavedList = !root.showSavedList }
 											}
@@ -2610,7 +2592,7 @@ ShellRoot {
 								ColumnLayout {
 									visible: root.sysSubmenu === "power"; Layout.fillWidth: true; spacing: 6
 									Repeater {
-										model: [{ "icon": "󰑐", "label": "Reboot System", "act": "reboot" }, { "icon": "󰤄", "label": "Suspend", "act": "suspend" }, { "icon": "󰒲", "label": "Hibernate", "act": "hibernate" }, { "icon": "󰌾", "label": "Lock Screen", "act": "lock" }, { "icon": "󰍃", "label": "Log Out", "act": "logout" }]
+										model: root.sysSubmenu === "power" ? [{ "icon": "󰑐", "label": "Reboot System", "act": "reboot" }, { "icon": "󰤄", "label": "Suspend", "act": "suspend" }, { "icon": "󰒲", "label": "Hibernate", "act": "hibernate" }, { "icon": "󰌾", "label": "Lock Screen", "act": "lock" }, { "icon": "󰍃", "label": "Log Out", "act": "logout" }] : []
 										QsTile { required property var modelData; visible: modelData.act !== "hibernate" || root.canHibernate; implicitHeight: 46; icon: modelData.icon; iconFg: root.color4; title: modelData.label; onTileClicked: root.execPower(modelData.act) }
 									}
 								}
