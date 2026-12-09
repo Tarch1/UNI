@@ -29,7 +29,7 @@ ShellRoot {
 	// Wallpaper transition: "swarm" (Silhouette + Swarm patches) | "crossfade" | "zoom" | "none"
 	property string cfgWallpaperTransition: "swarm"
 	property int cfgWallpaperTransitionMs: 2400
-	property real cfgGlassOpacity: 0.70
+	property real cfgGlassOpacity: 0.58
 	property real cfgSolidOpacity: 0.96
 	property bool cfgLockKeepAnimated: true
 	property int cfgLockBlurMax: 48
@@ -91,8 +91,15 @@ ShellRoot {
 		property int boxSize: 26
 		property int iconSize: 13
 		property string artUrl: (root.activePlayer && root.activePlayer.trackArtUrl) ? root.activePlayer.trackArtUrl : ""
-		implicitWidth: boxSize; implicitHeight: boxSize; width: boxSize; height: boxSize; color: root.color0; clip: true
-		Image { anchors.fill: parent; source: artRoot.artUrl; fillMode: Image.PreserveAspectCrop; visible: source != "" }
+		implicitWidth: boxSize; implicitHeight: boxSize; width: boxSize; height: boxSize
+		color: artImg.status === Image.Ready ? "transparent" : root.color0
+		Rectangle { id: artMask; anchors.fill: parent; radius: artRoot.radius; color: "#ffffff"; visible: false; layer.enabled: true; layer.smooth: true }
+		Image {
+			id: artImg; anchors.fill: parent; source: artRoot.artUrl; fillMode: Image.PreserveAspectCrop; visible: source != ""
+			sourceSize: Qt.size(artRoot.boxSize * 2, artRoot.boxSize * 2); asynchronous: true; smooth: true
+			layer.enabled: visible; layer.smooth: true
+			layer.effect: MultiEffect { maskEnabled: true; maskSource: artMask }
+		}
 		QsText { anchors.centerIn: parent; visible: artRoot.artUrl === ""; text: "󰝚"; color: root.color4; font.pixelSize: artRoot.iconSize }
 	}
 
@@ -439,8 +446,8 @@ ShellRoot {
 	property color subtleFill: isLightTheme ? Qt.rgba(0, 0, 0, 0.07) : Qt.rgba(1, 1, 1, 0.08)
 	property color subtleFillHover: isLightTheme ? Qt.rgba(0, 0, 0, 0.13) : Qt.rgba(1, 1, 1, 0.14)
 	property color cardHoverCol: isLightTheme ? Qt.darker(color0, 1.06) : Qt.lighter(color0, 1.12)
-	property color cardBg: blurActive ? withAlpha(color0, 0.50) : color0
-	property color cardHoverBg: blurActive ? withAlpha(isLightTheme ? Qt.darker(color0, 1.08) : Qt.lighter(color0, 1.24), 0.72) : cardHoverCol
+	property color cardBg: blurActive ? withAlpha(color0, 0.38) : color0
+	property color cardHoverBg: blurActive ? withAlpha(isLightTheme ? Qt.darker(color0, 1.08) : Qt.lighter(color0, 1.24), 0.58) : cardHoverCol
 	property color cardActiveBg: blurActive ? withAlpha(color4, 0.24) : Qt.tint(color0, withAlpha(color4, 0.20))
 	property color cardActiveHoverBg: blurActive ? withAlpha(color4, 0.34) : Qt.tint(cardHoverCol, withAlpha(color4, 0.26))
 	property color cardBorderCol: blurActive ? withAlpha(fg, isLightTheme ? 0.12 : 0.09) : withAlpha(fg, isLightTheme ? 0.09 : 0.06)
@@ -501,8 +508,14 @@ ShellRoot {
 	property bool canHibernate: false
 	property int batPct: (UPower.displayDevice && UPower.displayDevice.isLaptopBattery) ? Math.round(UPower.displayDevice.percentage * 100) : 100
 	property bool batCharging: UPower.displayDevice && UPower.displayDevice.state === UPowerDeviceState.Charging
+	property bool onBattery: hasBattery && (Boolean(UPower.onBattery) || (UPower.displayDevice !== null && (UPower.displayDevice.state === UPowerDeviceState.Discharging || UPower.displayDevice.state === UPowerDeviceState.PendingDischarge)))
 	property string batHealth: "100%"; property string batPowerDraw: "0.0 W"; property string batCycles: "0"; property string batTech: "Li-ion"; property var batHistory: []
 	property string batTimeLabel: { let m = Math.max(0, (batHistory.length - 1) * 2); if (m < 2) return "live"; if (m < 60) return "last " + m + " m"; let h = m / 60.0; return "last " + (h >= 10 ? Math.round(h) : h.toFixed(1)) + " h" }
+	property bool pwrLoaded: false; property string expandedPwrCard: ""; property string expandedPwrMenu: ""
+	property var pwrCfg: ({
+		"bat": { "profile": "quiet", "screenOffMin": 5, "sleepAction": "suspend", "sleepMin": 10, "lid": "suspend" },
+		"ac": { "profile": "balanced", "screenOffMin": 10, "sleepAction": "suspend", "sleepMin": 30, "lid": "suspend" }
+	})
 
 	property bool isRecording: false; property int recSeconds: 0; property bool recSysAudio: true; property bool recMicAudio: false; property bool recAreaSelect: false
 	property string cpuModel: "Processor"; property string cpuThreads: "4 threads"; property string cpuLoad: "0.20"
@@ -552,6 +565,34 @@ ShellRoot {
 		let f = homeDir + "/.config/quickshell/colors.json", b = val ? "true" : "false"
 		let upd = "f=" + shQuote(f) + "; if [ -f \"$f\" ] && command -v jq >/dev/null 2>&1; then jq --arg k " + shQuote(key) + " --argjson v " + b + " '.[$k]=$v' \"$f\" > \"$f.tmp\" && mv -f \"$f.tmp\" \"$f\"; else sed -i 's/\"" + key + "\": *[a-z]*/\"" + key + "\": " + b + "/' \"$f\" 2>/dev/null || true; fi"
 		runCmd((extraCmd || "") + upd)
+	}
+	function pwrProfileLabel(p) { return p === "quiet" ? "Quiet" : (p === "performance" ? "Performance" : "Balanced") }
+	function pwrMinLabel(m) { return (!m || m <= 0) ? "Never" : (m + " min") }
+	function pwrActionLabel(a, compact) {
+		if (a === "suspend") return "Suspend"
+		if (a === "hibernate") return "Hibernate"
+		if (a === "suspend-then-hibernate") return compact ? "Susp→Hib" : "Suspend → Hib"
+		if (a === "lock") return "Lock"
+		if (a === "ignore") return "Ignore"
+		return "Never"
+	}
+	function pwrSleepSummary(c) { return (!c || c.sleepAction === "none" || !c.sleepMin || c.sleepMin <= 0) ? "Never" : (pwrActionLabel(c.sleepAction, true) + " • " + c.sleepMin + "m") }
+	function applySystemPower() {
+		let b = pwrCfg.bat, a = pwrCfg.ac
+		runCmd("sudo -n /usr/bin/qs-session --power " + b.profile + " " + a.profile + " " + (hasBattery ? b.lid : "none") + " " + (hasBattery ? a.lid : "none") + " >/dev/null 2>&1")
+	}
+	function applyIdleProfile() {
+		let c = onBattery ? pwrCfg.bat : pwrCfg.ac
+		runCmd("/usr/bin/qs-session --idle " + c.screenOffMin + " " + c.sleepAction + " " + c.sleepMin + " >/dev/null 2>&1")
+	}
+	function updatePowerSetting(src, key, val, doSys, doIdle) {
+		let copy = { "bat": Object.assign({}, pwrCfg.bat), "ac": Object.assign({}, pwrCfg.ac) }
+		copy[src][key] = val
+		if (key === "sleepAction" && val !== "none" && (!copy[src].sleepMin || copy[src].sleepMin <= 0)) copy[src].sleepMin = (src === "bat" ? 10 : 30)
+		pwrCfg = copy; pwrLoaded = true
+		writeConfigFile("power.json", JSON.stringify(copy, null, "\t") + "\n")
+		if (doSys) applySystemPower()
+		if (doIdle && ((src === "bat" && onBattery) || (src === "ac" && !onBattery))) applyIdleProfile()
 	}
 	function pad2(n) { return n < 10 ? ("0" + n) : String(n) }
 	function isoFromDate(dt) { return dt.getFullYear() + "-" + pad2(dt.getMonth() + 1) + "-" + pad2(dt.getDate()) }
@@ -607,7 +648,7 @@ ShellRoot {
 	}
 	function syncMediaProg() { if (activePlayer) mediaProg = (activePlayer.length > 0) ? Math.min(1, Math.max(0, activePlayer.position / activePlayer.length)) : 0.25 }
 	function scheduleWallRefresh() { wallRemapCooldown.stop(); wallRemapDelay.restart() }
-	function clearSubState() { wifiPromptSsid = ""; weatherLocPrompt = false; eventInputActive = false; hoveredDateIso = ""; expandedResMon = ""; showSavedList = false; expandedDevInfo = "" }
+	function clearSubState() { wifiPromptSsid = ""; weatherLocPrompt = false; eventInputActive = false; hoveredDateIso = ""; expandedResMon = ""; showSavedList = false; expandedDevInfo = ""; expandedPwrMenu = "" }
 	function requestSubPoll(sub) {
 		if (!sub) return
 		if (subPoll.running) {
@@ -623,7 +664,7 @@ ShellRoot {
 		else if (centerMode === "system") {
 			if (sysSubmenu === "") sysPoll.running = true
 			else if (sysSubmenu === "cpu") { sysPoll.running = true; statPoll.running = true }
-			else if (sysSubmenu === "battery") { if (batHistory.length === 0) batHistory = [batPct]; batPoll.running = true }
+			else if (sysSubmenu === "battery") { if (hasBattery && batHistory.length === 0) batHistory = [batPct]; if (hasBattery) batPoll.running = true }
 			else if (subPollTabs.indexOf(sysSubmenu) >= 0) requestSubPoll(sysSubmenu)
 		}
 	}
@@ -636,7 +677,7 @@ ShellRoot {
 		if (mode === "overview") overviewPoll.running = true
 		else if (mode === "system") { sysPoll.running = true; requestSubPoll("prefetch") }
 	}
-	function openSubmenu(sub) { clearSubState(); sysSubmenu = sub; if (sub !== "") pollCurrentView() }
+	function openSubmenu(sub) { clearSubState(); if (sub === "battery") expandedPwrCard = onBattery ? "bat" : "ac"; sysSubmenu = sub; if (sub !== "") pollCurrentView() }
 	function triggerOsd(mode) { if (!audioReady && mode !== "brightness") return; osdMode = mode; osdTimer.restart() }
 	function triggerLock() { setPanel("none"); let idx = usersList.indexOf(currentSessionUser); if (idx >= 0) selectedUserIdx = idx; runCmd("touch \"${XDG_RUNTIME_DIR:-/run/user/$UID}/qs_lock_active\" 2>/dev/null || true"); screenLocked = true }
 
@@ -855,6 +896,7 @@ ShellRoot {
 
 	// === INITIALIZATION, WATCHERS, IPC & TIMERS ===
 	onHasBatteryChanged: { if (hasBattery && batHistory.length === 0) batHistory = [batPct] }
+	onOnBatteryChanged: { if (pwrLoaded) pwrSwitchTimer.restart() }
 	onMediaCardOpenChanged: { if (mediaCardOpen) syncMediaProg() }
 	onTodayIsoChanged: { if (centerMode === "calendar") updateCalendar() }
 	Component.onCompleted: { updateCalendar(); if (hasBattery && batHistory.length === 0) batHistory = [batPct]; initPoll.running = true; fastPoll.running = true; checkFirstRunNiri() }
@@ -868,6 +910,29 @@ ShellRoot {
 		id: weatherLocFile; path: root.homeDir + "/.config/quickshell/weather.loc"; watchChanges: true
 		onFileChanged: reload()
 		onLoaded: root.weatherSavedLoc = text().trim()
+	}
+	FileView {
+		id: powerFile; path: root.homeDir + "/.config/quickshell/power.json"; watchChanges: true
+		onFileChanged: reload()
+		onLoaded: {
+			try {
+				let d = JSON.parse(text())
+				if (d && typeof d === "object") {
+					let copy = { "bat": Object.assign({}, root.pwrCfg.bat), "ac": Object.assign({}, root.pwrCfg.ac) }
+					for (let k of ["bat", "ac"]) {
+						if (d[k] && typeof d[k] === "object") {
+							if (["quiet", "balanced", "performance"].indexOf(d[k].profile) >= 0) copy[k].profile = d[k].profile
+							if (typeof d[k].screenOffMin === "number" && d[k].screenOffMin >= 0) copy[k].screenOffMin = Math.round(d[k].screenOffMin)
+							if (["suspend", "hibernate", "suspend-then-hibernate", "none"].indexOf(d[k].sleepAction) >= 0) copy[k].sleepAction = d[k].sleepAction
+							if (typeof d[k].sleepMin === "number" && d[k].sleepMin >= 0) copy[k].sleepMin = Math.round(d[k].sleepMin)
+							if (["suspend", "hibernate", "suspend-then-hibernate", "lock", "ignore"].indexOf(d[k].lid) >= 0) copy[k].lid = d[k].lid
+						}
+					}
+					root.pwrCfg = copy
+					root.pwrLoaded = true
+				}
+			} catch (e) {}
+		}
 	}
 	FileView {
 		id: colorFile; path: root.homeDir + "/.config/quickshell/colors.json"; blockLoading: true; watchChanges: true
@@ -909,6 +974,7 @@ ShellRoot {
 	Timer { id: wallRemapDelay; interval: 150; repeat: false; onTriggered: { root.wallJustRemapped = true; root.wallSurfaceReady = false; wallRemapRestore.restart() } }
 	Timer { id: wallRemapRestore; interval: 40; repeat: false; onTriggered: { root.wallSurfaceReady = true; wallRemapCooldown.restart() } }
 	Timer { id: wallRemapCooldown; interval: 600; repeat: false; onTriggered: root.wallJustRemapped = false }
+	Timer { id: pwrSwitchTimer; interval: 400; repeat: false; onTriggered: { root.applyIdleProfile(); root.applySystemPower() } }
 	Timer { id: osdTimer; interval: root.cfgBarAutoCloseMs; onTriggered: root.osdMode = "volume" }
 	Timer { id: wsCollapseTimer; interval: root.cfgBarAutoCloseMs; onTriggered: root.wsExpanded = false }
 	Timer { id: autoCloseTimer; interval: root.cfgBarAutoCloseMs; onTriggered: { if ((root.centerMode === "calendar" || root.centerMode === "system") && !root.hasTextPrompt) root.setPanel("none") } }
@@ -1026,7 +1092,16 @@ ShellRoot {
 				if (p.length >= 2) { root.cpuModel = p[0] || "CPU"; root.kernelVer = p[1] || "Linux" }
 				if (p.length >= 3 && p[2] !== "") { let u = p[2].split(",").filter(x => x !== ""); if (u.length > 0) { root.usersList = u; let idx = u.indexOf(root.currentSessionUser); root.selectedUserIdx = idx >= 0 ? idx : 0 } }
 				if (p.length >= 4) root.cpuThreads = p[3]; if (p.length >= 5) root.ramSlotsInfo = p[4]
-				if (p.length >= 6) root.hasBattery = (p[5] === "1"); if (p.length >= 7) root.canHibernate = (p[6] === "1"); if (p.length >= 8) root.hasBacklight = (p[7] === "1")
+				if (p.length >= 6) root.hasBattery = (p[5] === "1")
+				if (p.length >= 7) {
+					root.canHibernate = (p[6] === "1")
+					if (root.canHibernate && !root.pwrLoaded) {
+						let copy = { "bat": Object.assign({}, root.pwrCfg.bat), "ac": Object.assign({}, root.pwrCfg.ac) }
+						copy.bat.sleepAction = "suspend-then-hibernate"; copy.bat.lid = "suspend-then-hibernate"
+						root.pwrCfg = copy
+					}
+				}
+				if (p.length >= 8) root.hasBacklight = (p[7] === "1")
 				root.audioReady = true
 			}
 		}
@@ -1159,11 +1234,11 @@ ShellRoot {
 			if [[ \"$e_st\" == \"connected\" ]]; then e_on=1; e_ip=$(ip -4 -o addr show dev \"$e_dev\" 2>/dev/null | awk '{print $4; exit}'); [[ -z \"$e_ip\" ]] && e_ip=\"Connected\"; fi
 			w_rad=\"disabled\"; [[ \"$w_hw\" == \"1\" ]] && w_rad=$(nmcli radio wifi 2>/dev/null)
 			if [[ -n \"$w_con\" ]]; then net=\"$w_con\"; elif [[ \"$e_on\" -eq 1 ]]; then net=\"Ethernet\"; else net=\"Offline\"; fi
-			if ! compgen -G '/sys/class/bluetooth/hci*' >/dev/null 2>&1 || ! bluetoothctl list 2>/dev/null | grep -q '^Controller'; then bt_hw=0; bt_en=0; bt_name=\"No Adapter\"
+			if ! compgen -G '/sys/class/bluetooth/hci*' >/dev/null 2>&1 || ! timeout 2 bluetoothctl list 2>/dev/null | grep -q '^Controller'; then bt_hw=0; bt_en=0; bt_name=\"No Adapter\"
 			else
 				bt_hw=1
-				if rfkill list bluetooth 2>/dev/null | grep -q 'Soft blocked: yes' || ! bluetoothctl show 2>/dev/null | grep -q 'Powered: yes'; then bt_en=0; bt_name=\"Off\"
-				else bt_en=1; bt_c=$(bluetoothctl info 2>/dev/null | awk -F': ' '/Name:/{print $2; exit}'); bt_name=\"${bt_c:-On}\"; fi
+				if rfkill list bluetooth 2>/dev/null | grep -q 'Soft blocked: yes' || ! timeout 2 bluetoothctl show 2>/dev/null | grep -q 'Powered: yes'; then bt_en=0; bt_name=\"Off\"
+				else bt_en=1; bt_c=$(timeout 2 bluetoothctl info 2>/dev/null | awk -F': ' '/Name:/{print $2; exit}'); bt_name=\"${bt_c:-On}\"; fi
 			fi
 			d_root=$(df -Ph / | awk 'NR==2{gsub(/%/,\"\",$5); printf \"%s / %s|%d\", $3, $2, $5}')
 			d_sec=$(df -Ph | awk '$6 ~ /^\\/media\\//{printf \"%s: %s / %s (%s)\", $6, $3, $2, $5; exit}')
@@ -1199,10 +1274,10 @@ ShellRoot {
 				if compgen -G '/sys/class/bluetooth/hci*' >/dev/null 2>&1 && { [[ \"$sub\" == \"bt\" ]] || ! rfkill list bluetooth 2>/dev/null | grep -q 'Soft blocked: yes'; }; then
 					while read -r _ mac name; do
 						[[ -z \"$mac\" ]] && continue
-						IFS='|' read -r con prd icn bat <<< \"$(bluetoothctl info \"$mac\" 2>/dev/null | awk '/Connected: yes/{c=1} /Paired: yes/{p=1} /Icon:/&&!i{sub(/.*Icon: /,\"\");i=$0} /Battery Percentage:/&&!b{match($0,/\\([0-9]+\\)/);if(RSTART)b=substr($0,RSTART+1,RLENGTH-2)\"%\"} END{printf \"%d|%d|%s|%s\",c+0,p+0,i,b}')\"
+						IFS='|' read -r con prd icn bat <<< \"$(timeout 2 bluetoothctl info \"$mac\" 2>/dev/null | awk '/Connected: yes/{c=1} /Paired: yes/{p=1} /Icon:/&&!i{sub(/.*Icon: /,\"\");i=$0} /Battery Percentage:/&&!b{match($0,/\\([0-9]+\\)/);if(RSTART)b=substr($0,RSTART+1,RLENGTH-2)\"%\"} END{printf \"%d|%d|%s|%s\",c+0,p+0,i,b}')\"
 						bts+=\"${con}^${mac}^${name:-$mac}^MAC: $mac • Type: ${icn:-Device}${bat:+ • Bat: $bat}^${prd};\"
 						[[ \"$prd\" == \"1\" ]] && paired+=\"${mac}^${name:-$mac};\"
-					done < <(bluetoothctl devices 2>/dev/null | awk '/^Device ([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}/{print; if(++n>=12) exit}')
+					done < <(timeout 2 bluetoothctl devices 2>/dev/null | awk '/^Device ([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}/{print; if(++n>=12) exit}')
 				fi
 				printf 'BT:%s\\nPAIRED:%s\\n' \"$bts\" \"$paired\"
 			fi
@@ -1542,8 +1617,9 @@ ShellRoot {
 					property bool showWsStrip: root.wsExpanded || (!hasMedia && hoverLatched)
 					property bool showMediaCard: hasMedia && !root.wsExpanded && hoverLatched
 					property bool showMediaCompact: hasMedia && !root.wsExpanded && !hoverLatched
+					property int wsStripW: Math.max(40, root.workspacesList.length * 26 + Math.max(0, root.workspacesList.length - 1) * 6 + 16)
 					onShowMediaCardChanged: root.mediaCardOpen = showMediaCard
-					width: showMediaCard ? 330 : (showWsStrip ? (wsRow.implicitWidth + 16) : 40); height: showMediaCard ? 150 : 40; radius: 20
+					width: showMediaCard ? 330 : (showWsStrip ? wsStripW : 40); height: showMediaCard ? 150 : 40; radius: 20
 					color: root.withAlpha(root.bg, root.panelAlpha); border.width: showMediaCard ? 2 : (showMediaCompact ? 0 : (hoverLatched ? 1.5 : 1)); border.color: (showMediaCard || hoverLatched) ? root.color4 : root.withAlpha(root.color4, 0.6); clip: true
 					HoverHandler { id: leftHover; onHoveredChanged: { if (hovered) { leftHideTimer.stop(); leftPill.hoverLatched = true } else leftHideTimer.restart() } }
 					MouseArea { anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton; onWheel: wheel => { root.wsExpanded = true; wsCollapseTimer.restart(); root.focusWorkspace(Math.max(1, root.lastActiveWs + (wheel.angleDelta.y > 0 ? -1 : 1))) } }
@@ -1555,8 +1631,6 @@ ShellRoot {
 					}
 					RowLayout {
 						id: wsRow; anchors.centerIn: parent; visible: leftPill.showWsStrip; spacing: 6
-						opacity: leftPill.showWsStrip ? 1.0 : 0.0
-						Behavior on opacity { NumberAnimation { duration: root.animMs; easing.type: Easing.OutQuad } }
 						Repeater {
 							model: root.workspacesList
 							Rectangle {
@@ -1705,7 +1779,7 @@ ShellRoot {
 							visible: !centerPill.isLauncherOpen && centerPill.isSysOpen && root.sysSubmenu !== ""
 							anchors.fill: parent
 							QsChip { anchors { left: parent.left; leftMargin: 8; verticalCenter: parent.verticalCenter } text: "‹"; bgCol: "transparent"; implicitWidth: 24; implicitHeight: 24; fontSize: 16; onChipClicked: root.openSubmenu("") }
-							QsText { anchors.centerIn: parent; font.pixelSize: 13; font.bold: true; text: ({ "net": "Network", "bt": "Bluetooth", "tray": "System Tray Apps", "battery": "Battery Details", "sound": "Audio Output", "mic": "Audio Input", "display": "Display", "rec": "Screen Recorder", "cpu": "System Info", "power": "Power Menu" })[root.sysSubmenu] || "" }
+							QsText { anchors.centerIn: parent; font.pixelSize: 13; font.bold: true; text: ({ "net": "Network", "bt": "Bluetooth", "tray": "System Tray Apps", "battery": root.hasBattery ? "Battery & Power" : "Power Settings", "appearance": "Appearance", "sound": "Audio Output", "mic": "Audio Input", "display": "Display", "rec": "Screen Recorder", "cpu": "System Info", "power": "Power Menu" })[root.sysSubmenu] || "" }
 							QsChip { visible: root.sysSubmenu === "rec"; anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter } implicitHeight: 24; fontSize: 11; solidAccent: true; bgCol: root.isRecording ? root.color1 : root.color4; textCol: root.bg; text: root.isRecording ? "󰓛 Stop" : "󰻂 Start"; onChipClicked: root.toggleRecording() }
 							QsChip { visible: root.sysSubmenu === "power"; anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter } implicitHeight: 24; fontSize: 11; solidAccent: true; bgCol: root.color1; textCol: root.bg; text: "󰐥 Poweroff"; onChipClicked: root.execPower("poweroff") }
 						}
@@ -1999,7 +2073,7 @@ ShellRoot {
 											{ "key": "net", "title": "Network", "icon": root.ethConnected ? "󰈀" : (root.wifiEnabled ? "󰤨" : "󰤭"), "sub": root.netName, "act": root.ethConnected || (root.wifiEnabled && root.netName !== "Offline"), "col": root.color4, "scol": root.color8 },
 											{ "key": "bt", "title": "Bluetooth", "icon": "", "sub": root.btName, "act": root.btEnabled, "col": root.color4, "scol": root.color8 },
 											{ "key": "tray", "title": "App Tray", "icon": SystemTray.items.values.length.toString(), "sub": SystemTray.items.values.length > 0 ? (SystemTray.items.values.length + " active") : "Empty", "act": SystemTray.items.values.length > 0, "col": root.color4, "scol": root.color8 },
-											{ "key": "battery", "title": "Battery", "icon": root.batCharging ? "󰂄" : "󰁹", "sub": root.batPct + "% • " + (root.batCharging ? "Charging" : "Ready"), "act": true, "col": root.withAlpha(root.color2, 0.25), "scol": root.color2 }
+											{ "key": "battery", "title": root.hasBattery ? "Battery" : "Power", "icon": root.hasBattery ? (root.batCharging ? "󰂄" : (root.onBattery ? "󰁹" : "󰚥")) : "󰚥", "sub": root.hasBattery ? (root.batPct + "% • " + (root.batCharging ? "Charging" : (root.onBattery ? root.pwrProfileLabel(root.pwrCfg.bat.profile) : "AC • " + root.pwrProfileLabel(root.pwrCfg.ac.profile)))) : (root.pwrProfileLabel(root.pwrCfg.ac.profile) + " • AC"), "act": true, "col": root.withAlpha(root.color2, 0.25), "scol": root.color2 }
 										]
 										QsTile {
 											required property var modelData; Layout.preferredWidth: 1; implicitHeight: 54; splitIconClick: modelData.key === "net" || modelData.key === "bt"
@@ -2011,7 +2085,7 @@ ShellRoot {
 									}
 								}
 
-								// Recorder, Screenshot, System Info & Power Row
+								// Recorder, Screenshot, Appearance, System Info & Power Row
 								RowLayout {
 									visible: root.sysSubmenu === ""; Layout.fillWidth: true; spacing: 8
 									QsCard {
@@ -2035,13 +2109,17 @@ ShellRoot {
 										}
 									}
 									QsCard {
-										Layout.fillWidth: false; implicitWidth: 89; implicitHeight: 48
+										Layout.fillWidth: false; implicitWidth: 130; implicitHeight: 48
 										hovered: sysPwrWrapHover.hovered
 										HoverHandler { id: sysPwrWrapHover }
 										RowLayout {
 											anchors.fill: parent; anchors.margins: 7; spacing: 7
 											Repeater {
-												model: [{ "icon": "󰻠", "col": root.color4, "act": "cpu" }, { "icon": "󰐥", "col": root.color1, "act": "power" }]
+												model: [
+													{ "icon": "󰏘", "col": root.color5, "act": "appearance" },
+													{ "icon": "󰻠", "col": root.color4, "act": "cpu" },
+													{ "icon": "󰐥", "col": root.color1, "act": "power" }
+												]
 												QsIconBox {
 													required property var modelData
 													icon: modelData.icon; baseFg: modelData.col; accentCol: modelData.col; hovered: sysPwrMouse.containsMouse
@@ -2072,21 +2150,9 @@ ShellRoot {
 									}
 								}
 
-								// Battery & System Info Graphs
-								Repeater {
-									model: root.sysSubmenu === "battery" ? [
-										{ "icon": root.batCharging ? "󰂄" : "󰁹", "title": root.batCharging ? "Battery • Charging" : "Battery • Discharging", "sub": root.batHealth + " • " + root.batPowerDraw + " • Cycles: " + root.batCycles + " • " + root.batTech, "val": root.batPct + "%", "time": root.batTimeLabel, "unit": "%", "min": 0, "max": 100, "auto": false, "hist": root.batHistory, "col": root.color2 }
-									] : (root.sysSubmenu === "cpu" ? [
-										{ "icon": "󰻠", "title": root.cpuModel, "sub": "load " + root.cpuLoad + " • " + root.cpuThreads, "val": root.cpuUsage + "%", "time": "last 60 s", "unit": "%", "min": 0, "max": 100, "auto": true, "hist": root.cpuHistory, "col": root.color4 },
-										{ "icon": "󰔏", "title": "Temperature", "sub": root.cpuTemp < 55 ? "Cool • Optimal" : (root.cpuTemp < 75 ? "Normal Load" : "High Thermal"), "val": root.cpuTemp + " °C", "time": "last 60 s", "unit": "°C", "min": 25, "max": 95, "auto": false, "hist": root.tempHistory, "col": root.cpuTemp >= 75 ? root.color1 : root.color3 },
-										{ "icon": "󰍛", "title": "Memory", "sub": root.ramInfo + " • " + root.ramSlotsInfo, "val": root.ramPct + "%", "time": "last 60 s", "unit": "%", "min": 0, "max": 100, "auto": true, "hist": root.ramHistory, "col": root.color2 }
-									] : [])
-									QsMetricCard { required property var modelData; icon: modelData.icon; title: modelData.title; sub: modelData.sub; valueText: modelData.val; timeLabel: modelData.time; unitSuffix: modelData.unit; minBound: modelData.min; maxBound: modelData.max; autoScale: modelData.auto; history: modelData.hist; accentCol: modelData.col }
-								}
-
-								// Battery & Screen Recorder Controls
+								// Appearance Submenu (UI Blur, Animations, Animated Wallpapers)
 								GridLayout {
-									visible: root.sysSubmenu === "battery"; Layout.fillWidth: true; columns: 2; uniformCellWidths: true; rowSpacing: 8; columnSpacing: 8
+									visible: root.sysSubmenu === "appearance"; Layout.fillWidth: true; columns: 2; uniformCellWidths: true; rowSpacing: 8; columnSpacing: 8
 									Repeater {
 										model: [
 											{ "key": "blur", "title": "UI Blur", "icon": "󰂵", "sub": root.isVM ? "Disabled in VM" : (root.blurActive ? "Glass Active" : "Solid Off"), "on": root.blurActive, "col": root.color5 },
@@ -2095,22 +2161,242 @@ ShellRoot {
 										QsTile { required property var modelData; Layout.preferredWidth: 1; implicitHeight: 54; icon: modelData.icon; title: modelData.title; sub: modelData.sub; active: modelData.on; accentCol: modelData.col; onTileClicked: { if (modelData.key === "blur") root.toggleUiBlur(); else root.toggleUiAnimations() } }
 									}
 								}
-								Repeater {
-									model: root.sysSubmenu === "battery" ? [
-										{ "key": "wall", "icon": root.animWallpapers ? "󰕧" : "󰸉", "title": "Animated Wallpapers", "sub": root.wallSwitching ? "Switching wallpaper..." : (root.animWallpapers ? (root.shouldPlayAnimation ? "Playing (day_animated / night_animated)" : "Paused (Fullscreen / Standby)") : "Off • Static Power Saving (day / night)"), "extra": "Loaded: " + root.wallpaperLabel, "on": root.animWallpapers, "col": root.color4, "scol": root.wallSwitching ? root.color3 : (root.animWallpapers ? root.color4 : root.color2) }
-									] : (root.sysSubmenu === "rec" ? [
-										{ "key": "sys", "icon": "󰕾", "title": "Record System Audio", "sub": root.recSysAudio ? "Enabled • Desktop Audio" : "Muted", "extra": "", "on": root.recSysAudio, "col": root.color4, "scol": root.recSysAudio ? root.color4 : root.color8 },
-										{ "key": "mic", "icon": "󰍬", "title": "Record Microphone", "sub": root.recMicAudio ? "Enabled • Voice Input" : "Muted", "extra": "", "on": root.recMicAudio, "col": root.color4, "scol": root.recMicAudio ? root.color4 : root.color8 },
-										{ "key": "area", "icon": "󰩭", "title": "Select Screen Region (slurp)", "sub": root.recAreaSelect ? "Custom Area Selection" : "Full Screen Recording", "extra": "", "on": root.recAreaSelect, "col": root.color4, "scol": root.recAreaSelect ? root.color4 : root.color8 }
-									] : [])
-									QsTile {
-										required property var modelData
-										icon: modelData.icon; title: modelData.title; sub: modelData.sub; extra: modelData.extra; active: modelData.on; accentCol: modelData.col; subCol: modelData.scol
-										onTileClicked: { if (modelData.key === "wall") root.toggleWallpaperMode(); else if (modelData.key === "sys") root.recSysAudio = !root.recSysAudio; else if (modelData.key === "mic") root.recMicAudio = !root.recMicAudio; else root.recAreaSelect = !root.recAreaSelect }
+								QsTile {
+									visible: root.sysSubmenu === "appearance"
+									icon: root.animWallpapers ? "󰕧" : "󰸉"; title: "Animated Wallpapers"
+									sub: root.wallSwitching ? "Switching wallpaper..." : (root.animWallpapers ? (root.shouldPlayAnimation ? "Playing (day_animated / night_animated)" : "Paused (Fullscreen / Standby)") : "Off • Static Power Saving (day / night)")
+									extra: "Loaded: " + root.wallpaperLabel; active: root.animWallpapers; accentCol: root.color4
+									subCol: root.wallSwitching ? root.color3 : (root.animWallpapers ? root.color4 : root.color2)
+									onTileClicked: root.toggleWallpaperMode()
+								}
+
+								// Battery & Power Submenu (Battery Metric + On Battery / On AC Power Cards)
+								QsScrollCol {
+									visible: root.sysSubmenu === "battery"; maxHeight: 440; spacing: 8
+									QsMetricCard {
+										visible: root.hasBattery
+										icon: root.batCharging ? "󰂄" : (root.onBattery ? "󰁹" : "󰚥")
+										title: root.batCharging ? "Battery • Charging" : (root.onBattery ? "Battery • Discharging" : "Battery • AC Power")
+										sub: root.batHealth + " • " + root.batPowerDraw + " • Cycles: " + root.batCycles + " • " + root.batTech
+										valueText: root.batPct + "%"; timeLabel: root.batTimeLabel; unitSuffix: "%"
+										minBound: 0; maxBound: 100; autoScale: false; history: root.batHistory; accentCol: root.color2
+									}
+									Repeater {
+										model: root.sysSubmenu === "battery" ? (root.hasBattery ? [
+											{ "key": "bat", "title": "On Battery", "icon": "󰁹", "active": root.onBattery, "col": root.color3 },
+											{ "key": "ac", "title": "On AC Power", "icon": "󰚥", "active": !root.onBattery, "col": root.color2 }
+										] : [
+											{ "key": "ac", "title": "On AC Power", "icon": "󰚥", "active": true, "col": root.color2 }
+										]) : []
+										QsCard {
+											id: pwrCard; required property var modelData
+											property string srcKey: modelData.key
+											property var cfg: root.pwrCfg[srcKey]
+											property bool isOpen: root.expandedPwrCard === srcKey
+											property string openMenu: root.expandedPwrMenu.startsWith(srcKey + ":") ? root.expandedPwrMenu.substring(srcKey.length + 1) : ""
+											function toggleMenu(m) { let id = srcKey + ":" + m; root.expandedPwrMenu = (root.expandedPwrMenu === id ? "" : id) }
+											implicitHeight: pwrCardCol.implicitHeight + 14
+											highlighted: modelData.active; accentCol: modelData.col
+											hovered: pwrHdrMouse.containsMouse
+
+											ColumnLayout {
+												id: pwrCardCol; anchors { top: parent.top; left: parent.left; right: parent.right; margins: 7 } spacing: 6
+												Item {
+													Layout.fillWidth: true; implicitHeight: 34
+													RowLayout {
+														anchors.fill: parent; spacing: 8
+														QsIconBox { boxSize: 30; iconSize: 14; icon: pwrCard.modelData.icon; active: pwrCard.modelData.active; accentCol: pwrCard.modelData.col; hovered: pwrHdrMouse.containsMouse }
+														ColumnLayout {
+															Layout.fillWidth: true; spacing: 0
+															QsText { text: pwrCard.modelData.title; font.bold: true; Layout.fillWidth: true; elide: Text.ElideRight }
+															QsText { text: root.pwrProfileLabel(pwrCard.cfg.profile) + " • " + root.pwrMinLabel(pwrCard.cfg.screenOffMin) + " • " + root.pwrSleepSummary(pwrCard.cfg); color: root.color8; font.pixelSize: 10; Layout.fillWidth: true; elide: Text.ElideRight }
+														}
+														QsText { visible: root.hasBattery && pwrCard.modelData.active; text: "Active"; color: pwrCard.modelData.col; font.pixelSize: 10; font.bold: true }
+														QsText { text: pwrCard.isOpen ? "󰅃" : "󰅀"; color: root.color4; font.pixelSize: 13 }
+													}
+													MouseArea {
+														id: pwrHdrMouse; anchors.fill: parent; hoverEnabled: true
+														onClicked: {
+															root.expandedPwrMenu = ""
+															root.expandedPwrCard = (pwrCard.isOpen ? "" : pwrCard.srcKey)
+														}
+													}
+												}
+
+												ColumnLayout {
+													visible: pwrCard.isOpen; Layout.fillWidth: true; spacing: 4
+
+													// 1. Performance Profile Dropdown
+													Rectangle {
+														Layout.fillWidth: true; implicitHeight: 28; radius: 8
+														color: pwrProfMouse.containsMouse ? root.subtleFillHover : "transparent"
+														Behavior on color { ColorAnimation { duration: root.hoverMs } }
+														RowLayout {
+															anchors { fill: parent; leftMargin: 6; rightMargin: 6 }
+															QsText { text: "Performance"; color: pwrProfMouse.containsMouse ? root.fg : root.color8; font.pixelSize: 11; font.bold: true; Layout.fillWidth: true }
+															RowLayout { spacing: 6; QsText { text: root.pwrProfileLabel(pwrCard.cfg.profile); font.pixelSize: 11; font.bold: true } QsText { text: pwrCard.openMenu === "prof" ? "󰅃" : "󰅀"; color: root.color4; font.pixelSize: 13 } }
+														}
+														MouseArea { id: pwrProfMouse; anchors.fill: parent; hoverEnabled: true; onClicked: pwrCard.toggleMenu("prof") }
+													}
+													ColumnLayout {
+														visible: pwrCard.openMenu === "prof"; Layout.fillWidth: true; spacing: 4
+														Repeater {
+															model: pwrCard.openMenu === "prof" ? [
+																{ "v": "quiet", "l": "Quiet (Power Saver)" },
+																{ "v": "balanced", "l": "Balanced" },
+																{ "v": "performance", "l": "Performance" }
+															] : []
+															Rectangle {
+																required property var modelData; property bool isCur: pwrCard.cfg.profile === modelData.v
+																Layout.fillWidth: true; implicitHeight: 28; radius: 8
+																color: pwrProfOptMouse.containsMouse ? root.color4 : (isCur ? root.withAlpha(root.color4, 0.25) : root.subtleFill)
+																border.width: isCur && !pwrProfOptMouse.containsMouse ? 1 : 0; border.color: root.color4
+																Behavior on color { ColorAnimation { duration: root.hoverMs } }
+																RowLayout {
+																	anchors { fill: parent; leftMargin: 8; rightMargin: 8 }
+																	QsText { text: modelData.l; color: pwrProfOptMouse.containsMouse ? root.bg : (parent.parent.isCur ? root.color4 : root.fg); font.pixelSize: 11; font.bold: parent.parent.isCur || pwrProfOptMouse.containsMouse; Layout.fillWidth: true; Behavior on color { ColorAnimation { duration: root.hoverMs } } }
+																	QsText { visible: parent.parent.isCur; text: "Active"; color: pwrProfOptMouse.containsMouse ? root.bg : root.color2; font.pixelSize: 10; font.bold: true }
+																}
+																MouseArea { id: pwrProfOptMouse; anchors.fill: parent; hoverEnabled: true; onClicked: { root.updatePowerSetting(pwrCard.srcKey, "profile", modelData.v, true, false); root.expandedPwrMenu = "" } }
+															}
+														}
+													}
+
+													// 2. Screen Off Dropdown
+													Rectangle {
+														Layout.fillWidth: true; implicitHeight: 28; radius: 8
+														color: pwrScrMouse.containsMouse ? root.subtleFillHover : "transparent"
+														Behavior on color { ColorAnimation { duration: root.hoverMs } }
+														RowLayout {
+															anchors { fill: parent; leftMargin: 6; rightMargin: 6 }
+															QsText { text: "Screen Off"; color: pwrScrMouse.containsMouse ? root.fg : root.color8; font.pixelSize: 11; font.bold: true; Layout.fillWidth: true }
+															RowLayout { spacing: 6; QsText { text: root.pwrMinLabel(pwrCard.cfg.screenOffMin); font.pixelSize: 11; font.bold: true } QsText { text: pwrCard.openMenu === "screen" ? "󰅃" : "󰅀"; color: root.color4; font.pixelSize: 13 } }
+														}
+														MouseArea { id: pwrScrMouse; anchors.fill: parent; hoverEnabled: true; onClicked: pwrCard.toggleMenu("screen") }
+													}
+													RowLayout {
+														visible: pwrCard.openMenu === "screen"; Layout.fillWidth: true; spacing: 4
+														Repeater {
+															model: pwrCard.openMenu === "screen" ? [2, 5, 10, 15, 30, 0] : []
+															Rectangle {
+																id: scrOptChip; required property int modelData; property bool isCur: pwrCard.cfg.screenOffMin === modelData
+																Layout.fillWidth: true; implicitHeight: 26; radius: 8
+																color: isCur ? (pwrScrOptMouse.containsMouse ? root.withAlpha(root.color2, 0.22) : root.color2) : (pwrScrOptMouse.containsMouse ? root.color2 : root.subtleFill)
+																border.width: (isCur && pwrScrOptMouse.containsMouse) ? 1 : 0; border.color: root.color2
+																Behavior on color { ColorAnimation { duration: root.hoverMs } }
+																QsText { anchors.centerIn: parent; text: scrOptChip.modelData === 0 ? "Off" : (scrOptChip.modelData + "m"); color: scrOptChip.isCur ? (pwrScrOptMouse.containsMouse ? root.color2 : root.bg) : (pwrScrOptMouse.containsMouse ? root.bg : root.fg); font.pixelSize: 10; font.bold: true; Behavior on color { ColorAnimation { duration: root.hoverMs } } }
+																MouseArea { id: pwrScrOptMouse; anchors.fill: parent; hoverEnabled: true; onClicked: { root.updatePowerSetting(pwrCard.srcKey, "screenOffMin", scrOptChip.modelData, false, true); root.expandedPwrMenu = "" } }
+															}
+														}
+													}
+
+													// 3. Auto Sleep Action + Delay Dropdown
+													Rectangle {
+														Layout.fillWidth: true; implicitHeight: 28; radius: 8
+														color: pwrSlpMouse.containsMouse ? root.subtleFillHover : "transparent"
+														Behavior on color { ColorAnimation { duration: root.hoverMs } }
+														RowLayout {
+															anchors { fill: parent; leftMargin: 6; rightMargin: 6 }
+															QsText { text: "Auto Sleep"; color: pwrSlpMouse.containsMouse ? root.fg : root.color8; font.pixelSize: 11; font.bold: true; Layout.fillWidth: true }
+															RowLayout { spacing: 6; QsText { text: root.pwrSleepSummary(pwrCard.cfg); font.pixelSize: 11; font.bold: true } QsText { text: pwrCard.openMenu === "sleep" ? "󰅃" : "󰅀"; color: root.color4; font.pixelSize: 13 } }
+														}
+														MouseArea { id: pwrSlpMouse; anchors.fill: parent; hoverEnabled: true; onClicked: pwrCard.toggleMenu("sleep") }
+													}
+													ColumnLayout {
+														visible: pwrCard.openMenu === "sleep"; Layout.fillWidth: true; spacing: 4
+														Repeater {
+															model: pwrCard.openMenu === "sleep" ? (root.canHibernate ? ["suspend", "hibernate", "suspend-then-hibernate", "none"] : ["suspend", "none"]) : []
+															Rectangle {
+																required property string modelData; property bool isCur: pwrCard.cfg.sleepAction === modelData
+																Layout.fillWidth: true; implicitHeight: 28; radius: 8
+																color: pwrSlpActMouse.containsMouse ? root.color4 : (isCur ? root.withAlpha(root.color4, 0.25) : root.subtleFill)
+																border.width: isCur && !pwrSlpActMouse.containsMouse ? 1 : 0; border.color: root.color4
+																Behavior on color { ColorAnimation { duration: root.hoverMs } }
+																RowLayout {
+																	anchors { fill: parent; leftMargin: 8; rightMargin: 8 }
+																	QsText { text: root.pwrActionLabel(modelData, false); color: pwrSlpActMouse.containsMouse ? root.bg : (parent.parent.isCur ? root.color4 : root.fg); font.pixelSize: 11; font.bold: parent.parent.isCur || pwrSlpActMouse.containsMouse; Layout.fillWidth: true; Behavior on color { ColorAnimation { duration: root.hoverMs } } }
+																	QsText { visible: parent.parent.isCur; text: "Active"; color: pwrSlpActMouse.containsMouse ? root.bg : root.color2; font.pixelSize: 10; font.bold: true }
+																}
+																MouseArea { id: pwrSlpActMouse; anchors.fill: parent; hoverEnabled: true; onClicked: { root.updatePowerSetting(pwrCard.srcKey, "sleepAction", modelData, false, true); if (modelData === "none") root.expandedPwrMenu = "" } }
+															}
+														}
+														RowLayout {
+															visible: pwrCard.cfg.sleepAction !== "none"; Layout.fillWidth: true; spacing: 5
+															Repeater {
+																model: (pwrCard.openMenu === "sleep" && pwrCard.cfg.sleepAction !== "none") ? [5, 10, 15, 30, 60] : []
+																Rectangle {
+																	id: slpMinChip; required property int modelData; property bool isCur: pwrCard.cfg.sleepMin === modelData
+																	Layout.fillWidth: true; implicitHeight: 26; radius: 8
+																	color: isCur ? (pwrSlpMinMouse.containsMouse ? root.withAlpha(root.color2, 0.22) : root.color2) : (pwrSlpMinMouse.containsMouse ? root.color2 : root.subtleFill)
+																	border.width: (isCur && pwrSlpMinMouse.containsMouse) ? 1 : 0; border.color: root.color2
+																	Behavior on color { ColorAnimation { duration: root.hoverMs } }
+																	QsText { anchors.centerIn: parent; text: slpMinChip.modelData + "m"; color: slpMinChip.isCur ? (pwrSlpMinMouse.containsMouse ? root.color2 : root.bg) : (pwrSlpMinMouse.containsMouse ? root.bg : root.fg); font.pixelSize: 10; font.bold: true; Behavior on color { ColorAnimation { duration: root.hoverMs } } }
+																	MouseArea { id: pwrSlpMinMouse; anchors.fill: parent; hoverEnabled: true; onClicked: { root.updatePowerSetting(pwrCard.srcKey, "sleepMin", slpMinChip.modelData, false, true); root.expandedPwrMenu = "" } }
+																}
+															}
+														}
+													}
+
+													// 4. Lid Close Action Dropdown (Laptops only)
+													Rectangle {
+														visible: root.hasBattery; Layout.fillWidth: true; implicitHeight: 28; radius: 8
+														color: pwrLidMouse.containsMouse ? root.subtleFillHover : "transparent"
+														Behavior on color { ColorAnimation { duration: root.hoverMs } }
+														RowLayout {
+															anchors { fill: parent; leftMargin: 6; rightMargin: 6 }
+															QsText { text: "Lid Close"; color: pwrLidMouse.containsMouse ? root.fg : root.color8; font.pixelSize: 11; font.bold: true; Layout.fillWidth: true }
+															RowLayout { spacing: 6; QsText { text: root.pwrActionLabel(pwrCard.cfg.lid, false); font.pixelSize: 11; font.bold: true } QsText { text: pwrCard.openMenu === "lid" ? "󰅃" : "󰅀"; color: root.color4; font.pixelSize: 13 } }
+														}
+														MouseArea { id: pwrLidMouse; anchors.fill: parent; hoverEnabled: true; onClicked: pwrCard.toggleMenu("lid") }
+													}
+													ColumnLayout {
+														visible: root.hasBattery && pwrCard.openMenu === "lid"; Layout.fillWidth: true; spacing: 4
+														Repeater {
+															model: (root.hasBattery && pwrCard.openMenu === "lid") ? (root.canHibernate ? ["suspend", "hibernate", "suspend-then-hibernate", "lock", "ignore"] : ["suspend", "lock", "ignore"]) : []
+															Rectangle {
+																required property string modelData; property bool isCur: pwrCard.cfg.lid === modelData
+																Layout.fillWidth: true; implicitHeight: 28; radius: 8
+																color: pwrLidOptMouse.containsMouse ? root.color4 : (isCur ? root.withAlpha(root.color4, 0.25) : root.subtleFill)
+																border.width: isCur && !pwrLidOptMouse.containsMouse ? 1 : 0; border.color: root.color4
+																Behavior on color { ColorAnimation { duration: root.hoverMs } }
+																RowLayout {
+																	anchors { fill: parent; leftMargin: 8; rightMargin: 8 }
+																	QsText { text: root.pwrActionLabel(modelData, false); color: pwrLidOptMouse.containsMouse ? root.bg : (parent.parent.isCur ? root.color4 : root.fg); font.pixelSize: 11; font.bold: parent.parent.isCur || pwrLidOptMouse.containsMouse; Layout.fillWidth: true; Behavior on color { ColorAnimation { duration: root.hoverMs } } }
+																	QsText { visible: parent.parent.isCur; text: "Active"; color: pwrLidOptMouse.containsMouse ? root.bg : root.color2; font.pixelSize: 10; font.bold: true }
+																}
+																MouseArea { id: pwrLidOptMouse; anchors.fill: parent; hoverEnabled: true; onClicked: { root.updatePowerSetting(pwrCard.srcKey, "lid", modelData, true, false); root.expandedPwrMenu = "" } }
+															}
+														}
+													}
+												}
+											}
+										}
 									}
 								}
 
-								// System Info Storage & Kernel Footer
+								// Screen Recorder Controls
+								Repeater {
+									model: root.sysSubmenu === "rec" ? [
+										{ "key": "sys", "icon": "󰕾", "title": "Record System Audio", "sub": root.recSysAudio ? "Enabled • Desktop Audio" : "Muted", "on": root.recSysAudio, "col": root.color4, "scol": root.recSysAudio ? root.color4 : root.color8 },
+										{ "key": "mic", "icon": "󰍬", "title": "Record Microphone", "sub": root.recMicAudio ? "Enabled • Voice Input" : "Muted", "on": root.recMicAudio, "col": root.color4, "scol": root.recMicAudio ? root.color4 : root.color8 },
+										{ "key": "area", "icon": "󰩭", "title": "Select Screen Region (slurp)", "sub": root.recAreaSelect ? "Custom Area Selection" : "Full Screen Recording", "on": root.recAreaSelect, "col": root.color4, "scol": root.recAreaSelect ? root.color4 : root.color8 }
+									] : []
+									QsTile {
+										required property var modelData
+										icon: modelData.icon; title: modelData.title; sub: modelData.sub; active: modelData.on; accentCol: modelData.col; subCol: modelData.scol
+										onTileClicked: { if (modelData.key === "sys") root.recSysAudio = !root.recSysAudio; else if (modelData.key === "mic") root.recMicAudio = !root.recMicAudio; else root.recAreaSelect = !root.recAreaSelect }
+									}
+								}
+
+								// System Info Graphs, Storage & Kernel Footer
+								Repeater {
+									model: root.sysSubmenu === "cpu" ? [
+										{ "icon": "󰻠", "title": root.cpuModel, "sub": "load " + root.cpuLoad + " • " + root.cpuThreads, "val": root.cpuUsage + "%", "time": "last 60 s", "unit": "%", "min": 0, "max": 100, "auto": true, "hist": root.cpuHistory, "col": root.color4 },
+										{ "icon": "󰔏", "title": "Temperature", "sub": root.cpuTemp < 55 ? "Cool • Optimal" : (root.cpuTemp < 75 ? "Normal Load" : "High Thermal"), "val": root.cpuTemp + " °C", "time": "last 60 s", "unit": "°C", "min": 25, "max": 95, "auto": false, "hist": root.tempHistory, "col": root.cpuTemp >= 75 ? root.color1 : root.color3 },
+										{ "icon": "󰍛", "title": "Memory", "sub": root.ramInfo + " • " + root.ramSlotsInfo, "val": root.ramPct + "%", "time": "last 60 s", "unit": "%", "min": 0, "max": 100, "auto": true, "hist": root.ramHistory, "col": root.color2 }
+									] : []
+									QsMetricCard { required property var modelData; icon: modelData.icon; title: modelData.title; sub: modelData.sub; valueText: modelData.val; timeLabel: modelData.time; unitSuffix: modelData.unit; minBound: modelData.min; maxBound: modelData.max; autoScale: modelData.auto; history: modelData.hist; accentCol: modelData.col }
+								}
 								QsBar { visible: root.sysSubmenu === "cpu"; icon: "󰋊"; label: "Root (/) • " + root.diskRootInfo; pct: root.diskRootPct; accentCol: root.color6 }
 								QsTile { visible: root.sysSubmenu === "cpu"; interactive: false; icon: "󰌽"; iconFg: root.color4; title: "Kernel: " + root.kernelVer + "  •  Up: " + root.uptimeStr; sub: "Secondary Drive: " + root.diskSecInfo; subCol: root.color8 }
 
