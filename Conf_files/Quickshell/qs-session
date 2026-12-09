@@ -2,7 +2,7 @@
 AUTOLOGIN_USER="__USER__"
 is_systemd() { [[ -d /run/systemd/system ]]; }
 
-if [[ "${1:-}" == "--autologin" || ( "$EUID" -eq 0 && ! "${1:-}" =~ ^--(switch|pipewire|clipboard|suspend)$ ) ]]; then
+if [[ "${1:-}" == "--autologin" || ( "$EUID" -eq 0 && ! "${1:-}" =~ ^--(switch|power|idle|pipewire|clipboard|suspend)$ ) ]]; then
 	id "$AUTOLOGIN_USER" >/dev/null 2>&1 || AUTOLOGIN_USER="__USER__"
 	exec /bin/login -f "$AUTOLOGIN_USER"
 elif [[ "${1:-}" == "--switch" ]]; then
@@ -42,6 +42,165 @@ elif [[ "${1:-}" == "--switch" ]]; then
 	install -d -m 0755 /run/qs-session
 	install -d -m 0700 -o "$target_user" -g "$target_gid" "/run/qs-session/$target_user"
 	install -m 0600 -o "$target_user" -g "$target_gid" /dev/null "/run/qs-session/$target_user/unlocked"
+	exit 0
+elif [[ "${1:-}" == "--power" ]]; then
+	[[ "$EUID" -eq 0 ]] || exit 1
+	bat_p="${2:-quiet}"
+	ac_p="${3:-balanced}"
+	bat_lid="${4:-suspend}"
+	ac_lid="${5:-suspend}"
+	[[ "$bat_p" =~ ^(quiet|balanced|performance)$ ]] || exit 1
+	[[ "$ac_p" =~ ^(quiet|balanced|performance)$ ]] || exit 1
+	[[ "$bat_lid" =~ ^(suspend|hibernate|suspend-then-hibernate|lock|ignore|none)$ ]] || exit 1
+	[[ "$ac_lid" =~ ^(suspend|hibernate|suspend-then-hibernate|lock|ignore|none)$ ]] || exit 1
+
+	tlp_prof_for() {
+		case "$1" in
+			quiet)       printf 'quiet low-power cool' ;;
+			performance) printf 'performance' ;;
+			*)           printf 'balanced' ;;
+		esac
+	}
+	epp_for() {
+		case "$1:$2" in
+			quiet:*)       printf 'power' ;;
+			performance:*) printf 'performance' ;;
+			balanced:bat)  printf 'balance_power' ;;
+			*)             printf 'balance_performance' ;;
+		esac
+	}
+	pick_choice() {
+		local avail="$1"; shift
+		local c
+		for c in "$@"; do
+			if grep -qw "$c" <<< "$avail"; then printf '%s' "$c"; return 0; fi
+		done
+		return 1
+	}
+
+	on_bat=0
+	if grep -qi discharging /sys/class/power_supply/BAT*/status 2>/dev/null; then on_bat=1; fi
+	cur_p="$ac_p"; cur_src="ac"
+	if (( on_bat == 1 )); then cur_p="$bat_p"; cur_src="bat"; fi
+
+	if command -v tlp >/dev/null 2>&1 && { [[ -d /etc/tlp.d || -f /etc/tlp.conf ]]; }; then
+		mkdir -p /etc/tlp.d
+		printf 'PLATFORM_PROFILE_ON_AC="%s"\nPLATFORM_PROFILE_ON_BAT="%s"\nCPU_ENERGY_PERF_POLICY_ON_AC="%s"\nCPU_ENERGY_PERF_POLICY_ON_BAT="%s"\n' \
+			"$(tlp_prof_for "$ac_p")" "$(tlp_prof_for "$bat_p")" "$(epp_for "$ac_p" ac)" "$(epp_for "$bat_p" bat)" \
+			> /etc/tlp.d/90-qs-power.conf
+		tlp start >/dev/null 2>&1 || true
+	else
+		ppd_ok=0
+		if command -v powerprofilesctl >/dev/null 2>&1; then
+			ppd_p="$cur_p"
+			[[ "$ppd_p" == "quiet" ]] && ppd_p="power-saver"
+			powerprofilesctl set "$ppd_p" >/dev/null 2>&1 && ppd_ok=1
+		fi
+		if (( ppd_ok == 0 )); then
+			if [[ -r /sys/firmware/acpi/platform_profile_choices && -w /sys/firmware/acpi/platform_profile ]]; then
+				choices=$(</sys/firmware/acpi/platform_profile_choices)
+				case "$cur_p" in
+					quiet)       val=$(pick_choice "$choices" quiet low-power cool) ;;
+					performance) val=$(pick_choice "$choices" performance) ;;
+					*)           val=$(pick_choice "$choices" balanced) ;;
+				esac
+				[[ -n "${val:-}" ]] && printf '%s' "$val" > /sys/firmware/acpi/platform_profile 2>/dev/null || true
+			fi
+			if [[ -r /sys/devices/system/cpu/cpu0/cpufreq/energy_performance_available_preferences ]]; then
+				epps=$(</sys/devices/system/cpu/cpu0/cpufreq/energy_performance_available_preferences)
+				want_epp=$(epp_for "$cur_p" "$cur_src")
+				epp_val=$(pick_choice "$epps" "$want_epp" balance_power balance_performance default)
+				if [[ -n "${epp_val:-}" ]]; then
+					for f in /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference; do
+						[[ -w "$f" ]] && printf '%s' "$epp_val" > "$f" 2>/dev/null || true
+					done
+				fi
+			elif [[ -r /sys/devices/system/cpu/cpu0/cpufreq/scaling_available_governors ]]; then
+				govs=$(</sys/devices/system/cpu/cpu0/cpufreq/scaling_available_governors)
+				case "$cur_p" in
+					quiet)       gov_val=$(pick_choice "$govs" powersave conservative schedutil) ;;
+					performance) gov_val=$(pick_choice "$govs" performance schedutil) ;;
+					*)           gov_val=$(pick_choice "$govs" schedutil ondemand powersave) ;;
+				esac
+				if [[ -n "${gov_val:-}" ]]; then
+					for f in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
+						[[ -w "$f" ]] && printf '%s' "$gov_val" > "$f" 2>/dev/null || true
+					done
+				fi
+			fi
+		fi
+	fi
+
+	if [[ "$bat_lid" != "none" || "$ac_lid" != "none" ]] && { compgen -G '/sys/class/power_supply/BAT*' >/dev/null 2>&1 || compgen -G '/proc/acpi/button/lid/*' >/dev/null 2>&1; }; then
+		logind_dir="/etc/elogind"
+		is_systemd && logind_dir="/etc/systemd"
+		mkdir -p "$logind_dir/logind.conf.d"
+		{
+			printf '[Login]\n'
+			[[ "$bat_lid" != "none" ]] && printf 'HandleLidSwitch=%s\n' "$bat_lid"
+			[[ "$ac_lid" != "none" ]] && printf 'HandleLidSwitchExternalPower=%s\n' "$ac_lid"
+			printf 'HandleLidSwitchDocked=ignore\n'
+		} > "$logind_dir/logind.conf.d/90-qs-lid.conf"
+		if is_systemd; then
+			systemctl reload systemd-logind 2>/dev/null || systemctl kill -s HUP systemd-logind 2>/dev/null || true
+		else
+			pkill -HUP -x elogind 2>/dev/null || pkill -HUP -x elogind-daemon 2>/dev/null || true
+		fi
+	fi
+	exit 0
+elif [[ "${1:-}" == "--idle" ]]; then
+	screen_min="${2:-5}"
+	sleep_act="${3:-suspend}"
+	sleep_min="${4:-10}"
+	[[ "$screen_min" =~ ^[0-9]+$ ]] && (( screen_min >= 0 && screen_min <= 240 )) || exit 1
+	[[ "$sleep_act" =~ ^(suspend|hibernate|suspend-then-hibernate|none)$ ]] || exit 1
+	[[ "$sleep_min" =~ ^[0-9]+$ ]] && (( sleep_min >= 0 && sleep_min <= 480 )) || exit 1
+
+	lock_cmd="pidof hyprlock || hyprlock"
+	if command -v quickshell >/dev/null 2>&1 || [[ -f "$HOME/.config/quickshell/shell.qml" ]]; then
+		lock_cmd="quickshell ipc call lock lock"
+	fi
+	mkdir -p "$HOME/.config/hypr"
+	idle_conf="$HOME/.config/hypr/hypridle.conf"
+	idle_tmp="${idle_conf}.tmp.$$"
+	{
+		printf 'general {\n'
+		printf '\tlock_cmd = %s\n' "$lock_cmd"
+		printf '\tbefore_sleep_cmd = %s\n' "$lock_cmd"
+		printf '\tafter_sleep_cmd = [ -n "${NIRI_SOCKET:-}" ] && niri msg action power-on-monitors || hyprctl dispatch dpms on\n'
+		printf '\tignore_dbus_inhibit = false\n'
+		printf '}\n'
+		if (( screen_min > 0 )); then
+			screen_sec=$(( screen_min * 60 ))
+			lock_sec=$(( screen_sec - 30 ))
+			(( lock_sec < 60 )) && lock_sec="$screen_sec"
+			dim_sec=$(( screen_sec / 2 ))
+			(( dim_sec < 60 )) && dim_sec=60
+			if (( dim_sec < lock_sec )); then
+				printf '\nlistener {\n\ttimeout = %d\n\ton-timeout = brightnessctl -s set 10%% 2>/dev/null || true\n\ton-resume = brightnessctl -r 2>/dev/null || true\n}\n' "$dim_sec"
+			fi
+			printf '\nlistener {\n\ttimeout = %d\n\ton-timeout = %s\n}\n' "$lock_sec" "$lock_cmd"
+			printf '\nlistener {\n\ttimeout = %d\n\ton-timeout = [ -n "${NIRI_SOCKET:-}" ] && niri msg action power-off-monitors || hyprctl dispatch dpms off\n\ton-resume = [ -n "${NIRI_SOCKET:-}" ] && niri msg action power-on-monitors || hyprctl dispatch dpms on\n}\n' "$screen_sec"
+		fi
+		if [[ "$sleep_act" != "none" ]] && (( sleep_min > 0 )); then
+			sleep_sec=$(( sleep_min * 60 ))
+			case "$sleep_act" in
+				hibernate)              sleep_cmd="loginctl hibernate 2>/dev/null || sudo -n ZZZ 2>/dev/null || ZZZ" ;;
+				suspend-then-hibernate) sleep_cmd="loginctl suspend-then-hibernate 2>/dev/null || loginctl suspend 2>/dev/null || sudo -n zzz 2>/dev/null || zzz" ;;
+				*)                      sleep_cmd="loginctl suspend 2>/dev/null || sudo -n zzz 2>/dev/null || zzz" ;;
+			esac
+			printf '\nlistener {\n\ttimeout = %d\n\ton-timeout = %s\n}\n' "$sleep_sec" "$sleep_cmd"
+		fi
+	} > "$idle_tmp" && mv -f "$idle_tmp" "$idle_conf"
+
+	pkill -u "$UID" -x hypridle 2>/dev/null || true
+	if [[ -n "${WAYLAND_DISPLAY:-}" ]] && command -v hypridle >/dev/null 2>&1; then
+		if command -v setsid >/dev/null 2>&1; then
+			setsid -f hypridle </dev/null >/dev/null 2>&1
+		else
+			nohup hypridle </dev/null >/dev/null 2>&1 &
+		fi
+	fi
 	exit 0
 elif [[ "${1:-}" == "--suspend" ]]; then
 	if [[ "${2:-}" == "--lock" ]]; then
