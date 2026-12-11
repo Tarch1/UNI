@@ -489,9 +489,13 @@ KernelSetup () {
 		printf 'ACTION=="add|bind", SUBSYSTEM=="pci", %s, TEST=="power/control", ATTR{power/control}="auto"\n' "$rule" >> /mnt/etc/udev/rules.d/80-gpu-pm.rules
 	done
 	if [[ ${#nvidiadrivers[@]} -gt 0 ]]; then
-		if [[ "${HIB:-0}" -eq 0 ]]; then modules+=(nvidia nvidia_modeset nvidia_uvm nvidia_drm) ; fi
+		local nv_fbdev=""
+		if [[ "$IS_LAPTOP" -eq 0 ]]; then
+			nv_fbdev=" fbdev=1"
+			if [[ "${HIB:-0}" -eq 0 ]]; then modules+=(nvidia nvidia_modeset nvidia_uvm nvidia_drm) ; fi
+		fi
 		mkdir -p /mnt/etc/modprobe.d
-		printf 'blacklist nouveau\noptions nouveau modeset=0\noptions nvidia-drm modeset=1 fbdev=1\noptions nvidia NVreg_DynamicPowerManagement=0x02 NVreg_PreserveVideoMemoryAllocations=1 NVreg_TemporaryFilePath=/var/tmp NVreg_EnableS0ixPowerManagement=1\n' > /mnt/etc/modprobe.d/nvidia.conf
+		printf 'blacklist nouveau\noptions nouveau modeset=0\noptions nvidia-drm modeset=1%s\noptions nvidia NVreg_DynamicPowerManagement=0x02 NVreg_PreserveVideoMemoryAllocations=1 NVreg_TemporaryFilePath=/var/tmp NVreg_EnableS0ixPowerManagement=1\n' "$nv_fbdev" > /mnt/etc/modprobe.d/nvidia.conf
 	fi
 	local kver ; kver="$(basename "$(find /mnt/usr/lib/modules/ -maxdepth 1 -mindepth 1 -type d ! -name 'extramodules*' -print -quit)")"
 	case "$IRF" in
@@ -503,7 +507,7 @@ KernelSetup () {
 					if [[ "${HIB:-0}" -eq 1 && -n "$RESUME_DEV" ]]; then d_opts+='add_dracutmodules+=" resume "\n' ; fi
 					if [[ "$FS" == "btrfs" ]]; then d_opts+='add_dracutmodules+=" btrfs "\n' ; fi
 					if [[ ${#nvidiadrivers[@]} -gt 0 ]]; then
-						if [[ "${HIB:-0}" -eq 1 ]]; then d_opts+='omit_drivers+=" nvidia nvidia_modeset nvidia_uvm nvidia_drm "\n'
+						if [[ "${HIB:-0}" -eq 1 || "$IS_LAPTOP" -eq 1 ]]; then d_opts+='omit_drivers+=" nvidia nvidia_modeset nvidia_uvm nvidia_drm "\n'
 						else d_opts+='force_drivers+=" nvidia nvidia_modeset nvidia_uvm nvidia_drm "\n' ; fi
 					fi
 					local d_flag="--hostonly" ; if [[ "$IRFS" == "Universal" ]]; then d_flag="--no-hostonly" ; fi
@@ -521,7 +525,7 @@ KernelSetup () {
 					if [[ "$IRFS" == "Universal" ]]; then b_opts="universal: true\n$b_opts" ; b_flag="--universal" ; fi
 					if [[ "$FS" == "btrfs" ]]; then b_opts+=",btrfs" ; fi
 					if [[ ${#nvidiadrivers[@]} -gt 0 ]]; then
-						if [[ "${HIB:-0}" -eq 1 ]]; then b_opts+=",-nvidia,-nvidia_modeset,-nvidia_uvm,-nvidia_drm"
+						if [[ "${HIB:-0}" -eq 1 || "$IS_LAPTOP" -eq 1 ]]; then b_opts+=",-nvidia,-nvidia_modeset,-nvidia_uvm,-nvidia_drm"
 						else b_opts+=",nvidia,nvidia_modeset,nvidia_uvm,nvidia_drm" ; fi
 					fi
 					if [[ "${LVM:-0}" -eq 1 ]]; then b_opts+="\nenable_lvm: true" ; fi
@@ -542,7 +546,7 @@ KernelSetup () {
 		*)          local HOOKS=(base udev)
 					if [[ "$IRFS" != "Universal" ]]; then HOOKS+=(autodetect) ; fi
 					HOOKS+=(keyboard keymap modconf)
-					if [[ ${#nvidiadrivers[@]} -eq 0 ]]; then HOOKS+=(kms) ; fi
+					if [[ ${#nvidiadrivers[@]} -eq 0 || "$IS_LAPTOP" -eq 1 ]]; then HOOKS+=(kms) ; fi
 					HOOKS+=(block)
 					if [[ "${CRYPT:-0}" -eq 1 ]]; then HOOKS+=(encrypt) ; fi
 					if [[ "${LVM:-0}" -eq 1 ]]; then HOOKS+=(lvm2) ; fi
@@ -608,9 +612,14 @@ ServiceSetup () {
 	printf 'context.properties = { default.clock.rate = 48000, default.clock.quantum = 1024, default.clock.min-quantum = 32, default.clock.max-quantum = 2048 }\n' > /mnt/etc/pipewire/pipewire.conf.d/99-input-denoise.conf
 	if [[ -f /mnt/etc/bluetooth/main.conf ]]; then sed -i 's/#AutoEnable=false/AutoEnable=true/g' /mnt/etc/bluetooth/main.conf ; fi
 	if [[ "$init_sys" == "systemd" ]]; then CR systemctl --global enable pipewire.socket pipewire-pulse.socket wireplumber.service ; fi
+	if [[ "$init_sys" != "systemd" && ${#nvidiadrivers[@]} -gt 0 ]]; then
+		mkdir -p /mnt/etc/elogind/system-sleep
+		printf '#!/bin/sh\n[ -x /usr/bin/nvidia-sleep.sh ] || exit 0\ncase "$1" in\n\tpre)\n\t\tcase "$2" in\n\t\t\thibernate) /usr/bin/nvidia-sleep.sh hibernate ;;\n\t\t\tsuspend|hybrid-sleep|suspend-then-hibernate) /usr/bin/nvidia-sleep.sh suspend ;;\n\t\tesac ;;\n\tpost) /usr/bin/nvidia-sleep.sh resume ;;\nesac\n' > /mnt/etc/elogind/system-sleep/90-nvidia.sh
+		chmod 755 /mnt/etc/elogind/system-sleep/90-nvidia.sh
+	fi
 	if [[ "$IS_LAPTOP" -eq 1 && ! ( "$os_l" == "arch" && "$DE" =~ ^(KDE|GNOME|COSMIC)$ ) ]]; then
 		mkdir -p /mnt/etc/tlp.d
-		printf 'RUNTIME_PM_ON_AC=auto\nRUNTIME_PM_ON_BAT=auto\nPLATFORM_PROFILE_ON_AC="balanced"\nPLATFORM_PROFILE_ON_BAT="low-power cool quiet"\n' > /mnt/etc/tlp.d/10-gpu-pm.conf
+		printf 'RUNTIME_PM_ON_AC=auto\nRUNTIME_PM_ON_BAT=auto\nSOUND_POWER_SAVE_ON_AC=1\nSOUND_POWER_SAVE_ON_BAT=1\nPLATFORM_PROFILE_ON_AC="balanced"\nPLATFORM_PROFILE_ON_BAT="low-power cool quiet"\n' > /mnt/etc/tlp.d/10-gpu-pm.conf
 	fi
 	if [[ -f "${SCRIPT_DIR}/Conf_files/Environment/51-android.rules" ]]; then install -Dm644 "${SCRIPT_DIR}/Conf_files/Environment/51-android.rules" /mnt/etc/udev/rules.d/51-android.rules ; fi
 	if [[ -f "${SCRIPT_DIR}/Conf_files/Environment/10-hybrid-gpu" ]]; then install -Dm644 "${SCRIPT_DIR}/Conf_files/Environment/10-hybrid-gpu" /mnt/etc/profile.d/10-hybrid-gpu.sh ; fi
@@ -681,7 +690,10 @@ BootloaderSetup () {
 	local ucode_imgs=()
 	if [[ "$os_l" == "void" ]]; then irfs="initramfs-${kname#vmlinuz-}.img" ; else irfs="initramfs-$KERNEL.img" ; fi
 	if [[ "$FS" == "btrfs" ]]; then rootflags='rootflags=subvol=@' ; fi
-	if [[ ${#nvidiadrivers[@]} -gt 0 ]]; then nvdrm="nvidia-drm.modeset=1 nvidia-drm.fbdev=1" ; fi
+	if [[ ${#nvidiadrivers[@]} -gt 0 ]]; then
+		nvdrm="nvidia-drm.modeset=1"
+		if [[ "$IS_LAPTOP" -eq 0 ]]; then nvdrm+=" nvidia-drm.fbdev=1" ; fi
+	fi
 	if [[ "${GPUMANAGERsel,,}" == "cardwire" ]]; then if [[ "${HIB:-0}" -eq 1 ]]; then nvosi="lsm=capability,landlock,bpf" ; else nvosi="lsm=lockdown,capability,landlock,bpf" ; fi ; fi
 	if [[ "$VBTsel" -eq 1 && "$VM_TYPE" == "vmware" ]]; then vm_flags="mem_sleep_default=shallow" ; fi
 	if [[ "$CPU_TYPE" == "Intel" || "$CPU_TYPE" == "Both" ]] && [[ -f /mnt/boot/intel-ucode.img ]]; then ucode_imgs+=("intel-ucode.img") ; fi
