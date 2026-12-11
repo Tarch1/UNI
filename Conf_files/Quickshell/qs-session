@@ -77,6 +77,23 @@ elif [[ "${1:-}" == "--power" ]]; then
 		done
 		return 1
 	}
+	acpi_prof_for() {
+		local choices=""
+		[[ -r /sys/firmware/acpi/platform_profile_choices ]] && choices=$(</sys/firmware/acpi/platform_profile_choices)
+		case "$1" in
+			quiet)       [[ -n "$choices" ]] && pick_choice "$choices" quiet low-power cool || printf 'low-power' ;;
+			performance) [[ -n "$choices" ]] && pick_choice "$choices" performance || printf 'performance' ;;
+			*)           [[ -n "$choices" ]] && pick_choice "$choices" balanced || printf 'balanced' ;;
+		esac
+	}
+	epp_for() {
+		case "$1:$2" in
+			quiet:*)       printf 'power' ;;
+			performance:*) printf 'performance' ;;
+			balanced:bat)  printf 'balance_power' ;;
+			*)             printf 'balance_performance' ;;
+		esac
+	}
 
 	on_bat=0
 	if grep -qi discharging /sys/class/power_supply/BAT*/status 2>/dev/null; then on_bat=1; fi
@@ -85,10 +102,17 @@ elif [[ "${1:-}" == "--power" ]]; then
 
 	if command -v tlp >/dev/null 2>&1 && { [[ -d /etc/tlp.d || -f /etc/tlp.conf ]]; }; then
 		mkdir -p /etc/tlp.d
+		tlp_conf="/etc/tlp.d/90-qs-power.conf"
+		tlp_tmp="${tlp_conf}.tmp.$$"
 		printf 'PLATFORM_PROFILE_ON_AC="%s"\nPLATFORM_PROFILE_ON_BAT="%s"\nCPU_ENERGY_PERF_POLICY_ON_AC="%s"\nCPU_ENERGY_PERF_POLICY_ON_BAT="%s"\n' \
-			"$(tlp_prof_for "$ac_p")" "$(tlp_prof_for "$bat_p")" "$(epp_for "$ac_p" ac)" "$(epp_for "$bat_p" bat)" \
-			> /etc/tlp.d/90-qs-power.conf
-		tlp start >/dev/null 2>&1 || true
+			"$(acpi_prof_for "$ac_p")" "$(acpi_prof_for "$bat_p")" "$(epp_for "$ac_p" ac)" "$(epp_for "$bat_p" bat)" \
+			> "$tlp_tmp"
+		if cmp -s "$tlp_tmp" "$tlp_conf" 2>/dev/null; then
+			rm -f "$tlp_tmp"
+		else
+			mv -f "$tlp_tmp" "$tlp_conf"
+			tlp start >/dev/null 2>&1 || true
+		fi
 	else
 		ppd_ok=0
 		if command -v powerprofilesctl >/dev/null 2>&1; then
