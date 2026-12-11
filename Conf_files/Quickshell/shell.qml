@@ -191,6 +191,7 @@ ShellRoot {
 		property string label: ""
 		property string value: ""
 		property bool expanded: false
+		property alias hovered: dhMouse.containsMouse
 		signal toggled()
 		Layout.fillWidth: true; implicitHeight: 28; radius: 8
 		color: dhMouse.containsMouse ? root.subtleFillHover : "transparent"
@@ -479,7 +480,8 @@ ShellRoot {
 	property bool isVM: Quickshell.env("QSG_RENDER_LOOP") === "basic"
 	property bool isHyprland: Quickshell.env("XDG_CURRENT_DESKTOP") === "Hyprland"
 	property bool isInitialLogin: Quickshell.env("QS_START_LOCKED") === "1"
-	property bool hasBacklight: false
+	property string backlightDir: ""; property int backlightMax: 100
+	property bool hasBacklight: backlightDir !== ""
 	property bool blurActive: cfgEnableBlur && !isVM
 	property bool animActive: cfgEnableAnimations
 	property int animMs: animActive ? cfgIslandAnimMs : 0
@@ -487,23 +489,15 @@ ShellRoot {
 	property int subAnimMs: (animActive && cfgSubmenuAnimStyle !== "none") ? cfgSubmenuAnimMs : 0
 	property real panelAlpha: blurActive ? cfgGlassOpacity : cfgSolidOpacity
 
-	property string wallpaperPath: ""
-	property string wallpaperFrame: ""
-	property string wallpaperSilhouette: ""
-	property string prevWallSource: ""
-	property string liveMediaPath: ""
-	property bool liveMediaIsVideo: false
-	property bool liveMediaIsGif: false
-	property bool prevWasLive: false
-	property bool wallSwitching: false
-	property bool wallTransitionActive: false
-	property bool animWallpapers: false
-	property bool firstRunDone: false
+	property string wallpaperPath: ""; property string wallpaperFrame: ""; property string wallpaperSilhouette: ""
+	property string prevWallSource: ""; property string liveMediaPath: ""
+	property bool liveMediaIsVideo: false; property bool liveMediaIsGif: false; property bool prevWasLive: false
+	property bool wallSwitching: false; property bool wallTransitionActive: false
+	property bool animWallpapers: false; property bool firstRunDone: false
 	property bool isVideoFile: isVideoPath(wallpaperPath)
 	property bool isAnimatedGif: !isVideoFile && (wallpaperPath.toLowerCase().endsWith(".gif") || (animWallpapers && wallpaperPath.toLowerCase().endsWith(".webp")))
 	property string staticWallSource: wallpaperPath === "" ? "" : (isVideoFile ? (wallpaperFrame !== "" ? ("file://" + wallpaperFrame) : "") : ("file://" + wallpaperPath))
-	property bool hasActiveFullWindow: false
-	property bool isMonitorDpmsOff: false
+	property bool hasActiveFullWindow: false; property bool isMonitorDpmsOff: false
 	property bool shouldPlayAnimation: animWallpapers && (isVideoFile || isAnimatedGif) && !screenLocked && !(cfgPauseOnScreenOff && isMonitorDpmsOff) && !(cfgPauseOnFullscreen && hasActiveFullWindow)
 	property string wallpaperLabel: { if (wallpaperPath === "") return "None"; let p = wallpaperPath.split("/"); return p.length >= 2 ? (p[p.length - 2] + " / " + p[p.length - 1]) : wallpaperPath }
 
@@ -524,6 +518,7 @@ ShellRoot {
 	property string centerMode: "none"; property string sysSubmenu: ""; property string calSubmenu: ""
 	property bool screenLocked: isInitialLogin; property bool wsExpanded: false
 	property int lastActiveWs: 1; property string lastWsSignature: ""
+	property var niriWorkspaces: []; property var niriWindows: []
 	property real mediaProg: 0.0; property bool mediaCardOpen: false; property var overviewWindows: []
 	property string searchQuery: ""; property int selectedAppIndex: 0
 	property var filteredApps: {
@@ -540,16 +535,14 @@ ShellRoot {
 	property string timeStr: Qt.formatDateTime(sysClock.date, "HH:mm")
 	property string dateStr: Qt.formatDateTime(sysClock.date, "dd MMM")
 	property string lockDateFormatted: Qt.formatDateTime(sysClock.date, "dddd, MMMM d").toUpperCase()
-	property string weatherShort: "󰖕 --°C"; property bool weatherLoading: false
-	property string weatherFullLoc: "Local Weather"
+	property string weatherShort: "󰖕 --°C"; property bool weatherLoading: false; property string weatherFullLoc: "Local Weather"
 	property var weatherCurrent: ({ "icon": "󰖕", "cond": "Fetching...", "temp": "--°C", "feels": "--°C", "wind": "-- km/h", "hum": "--%", "precip": "0.0 mm • UV 0", "press": "1013 hPa" })
 	property var weatherDays: ({})
 	property bool weatherLocPrompt: false; property string weatherSavedLoc: ""; property int weatherReqSeq: 0; property bool eventInputActive: false
 	property bool hasTextPrompt: wifiPromptSsid !== "" || weatherLocPrompt || eventInputActive
 	property string todayIso: Qt.formatDate(sysClock.date, "yyyy-MM-dd")
 	property int calMonth: (new Date()).getMonth(); property int calYear: (new Date()).getFullYear(); property var calendarDays: []
-	property string hoveredDateIso: ""; property string selectedDateIso: todayIso
-	property var calEvents: ({})
+	property string hoveredDateIso: ""; property string selectedDateIso: todayIso; property var calEvents: ({})
 
 	property bool audioReady: false; property string osdMode: "volume"
 	property int brightnessPct: 100; property int lastBrightnessPct: -1; property int lastSentBright: -1
@@ -634,15 +627,10 @@ ShellRoot {
 		let upd = "f=" + shQuote(f) + "; if [ -f \"$f\" ] && command -v jq >/dev/null 2>&1; then jq --arg k " + shQuote(key) + " --argjson v " + b + " '.[$k]=$v' \"$f\" > \"$f.tmp\" && mv -f \"$f.tmp\" \"$f\"; else sed -i 's/\"" + key + "\": *[a-z]*/\"" + key + "\": " + b + "/' \"$f\" 2>/dev/null || true; fi"
 		runCmd((extraCmd || "") + upd)
 	}
-	function pwrProfileLabel(p) { return p === "quiet" ? "Quiet" : (p === "performance" ? "Performance" : "Balanced") }
+	function pwrProfileLabel(p) { return ({ "quiet": "Quiet", "performance": "Performance" })[p] || "Balanced" }
 	function pwrMinLabel(m) { return (!m || m <= 0) ? "Never" : (m + " min") }
 	function pwrActionLabel(a, compact) {
-		if (a === "suspend") return "Suspend"
-		if (a === "hibernate") return "Hibernate"
-		if (a === "suspend-then-hibernate") return compact ? "Susp→Hib" : "Suspend → Hib"
-		if (a === "lock") return "Lock"
-		if (a === "ignore") return "Ignore"
-		return "Never"
+		return ({ "suspend": "Suspend", "hibernate": "Hibernate", "suspend-then-hibernate": compact ? "Susp→Hib" : "Suspend → Hib", "lock": "Lock", "ignore": "Ignore" })[a] || "Never"
 	}
 	function pwrSleepSummary(c) { return (!c || c.sleepAction === "none" || !c.sleepMin || c.sleepMin <= 0) ? "Never" : (pwrActionLabel(c.sleepAction, true) + " • " + c.sleepMin + "m") }
 	function applySystemPower() {
@@ -662,10 +650,48 @@ ShellRoot {
 		if (doSys) applySystemPower()
 		if (doIdle && ((src === "bat" && onBattery) || (src === "ac" && !onBattery))) applyIdleProfile()
 	}
-	function runFastPoll(withDpms) {
-		if (fastPoll.running) return
-		fastPoll.checkDpms = Boolean(withDpms)
-		fastPoll.running = true
+	function applyWorkspaceState(list, cur) {
+		if (!list || list.length === 0) return
+		list.sort((a, b) => a.idx - b.idx)
+		let sig = list.map(w => w.idx + ":" + (w.active ? "1" : "0") + ":" + (w.occupied ? "1" : "0")).join(" ")
+		workspacesList = list
+		if (lastWsSignature !== "" && sig !== lastWsSignature) { lastActiveWs = cur; wsExpanded = true; wsCollapseTimer.restart() }
+		else lastActiveWs = cur
+		lastWsSignature = sig
+	}
+	function syncNiriWorkspaces() {
+		if (!niriWorkspaces || niriWorkspaces.length === 0) return
+		let out = ""
+		for (let i = 0; i < niriWorkspaces.length; i++) if (niriWorkspaces[i].is_focused) { out = niriWorkspaces[i].output || ""; break }
+		if (out === "") for (let i = 0; i < niriWorkspaces.length; i++) if (niriWorkspaces[i].is_active) { out = niriWorkspaces[i].output || ""; break }
+		if (out === "") out = niriWorkspaces[0].output || ""
+		let list = [], cur = lastActiveWs
+		for (let i = 0; i < niriWorkspaces.length; i++) {
+			let w = niriWorkspaces[i]
+			if ((w.output || "") !== out) continue
+			let act = Boolean(w.is_active)
+			if (act) cur = w.idx
+			list.push({ "idx": w.idx, "active": act, "occupied": (w.active_window_id !== null && w.active_window_id !== undefined) || act })
+		}
+		applyWorkspaceState(list, cur)
+	}
+	function syncNiriWindows() {
+		let wsMap = {}
+		for (let i = 0; i < niriWorkspaces.length; i++) wsMap[niriWorkspaces[i].id] = niriWorkspaces[i].idx
+		let out = []
+		for (let i = 0; i < niriWindows.length; i++) {
+			let w = niriWindows[i]
+			if (w.id === null || w.id === undefined) continue
+			let wsIdx = (w.workspace_id !== null && w.workspace_id !== undefined && wsMap[w.workspace_id] !== undefined) ? wsMap[w.workspace_id] : (w.workspace_id || "")
+			out.push({ "ws": String(wsIdx), "app": String(w.app_id || ""), "title": String(w.title || ""), "id": String(w.id) })
+		}
+		overviewWindows = out
+	}
+	function runDpmsFsPoll(withDpms, withFs) {
+		if (dpmsFsPoll.running) return
+		dpmsFsPoll.checkDpms = Boolean(withDpms)
+		dpmsFsPoll.checkFs = Boolean(withFs)
+		dpmsFsPoll.running = true
 	}
 	function pad2(n) { return n < 10 ? ("0" + n) : String(n) }
 	function isoFromDate(dt) { return dt.getFullYear() + "-" + pad2(dt.getMonth() + 1) + "-" + pad2(dt.getDate()) }
@@ -690,10 +716,7 @@ ShellRoot {
 		selectedDateIso = iso; calMonth = dt.getMonth(); calYear = dt.getFullYear(); hoveredDateIso = ""
 		weatherLocPrompt = false; eventInputActive = false; calSubmenu = "day"; updateCalendar()
 	}
-	function shiftSelectedDay(delta) {
-		let dt = dateFromIso(selectedDateIso); dt.setDate(dt.getDate() + delta)
-		openDayView(isoFromDate(dt))
-	}
+	function shiftSelectedDay(delta) { let dt = dateFromIso(selectedDateIso); dt.setDate(dt.getDate() + delta); openDayView(isoFromDate(dt)) }
 	function dayWeatherBadge(iso, days) {
 		if (!iso || iso === todayIso) return weatherShort
 		let d = (days || weatherDays)[iso]
@@ -724,17 +747,14 @@ ShellRoot {
 	function clearSubState() { wifiPromptSsid = ""; weatherLocPrompt = false; eventInputActive = false; hoveredDateIso = ""; expandedResMon = ""; showSavedList = false; expandedDevInfo = ""; expandedPwrMenu = "" }
 	function requestSubPoll(sub) {
 		if (!sub) return
-		if (subPoll.running) {
-			if (subPoll.activeSub !== sub) subPoll.queuedSub = sub
-		} else {
-			subPoll.queuedSub = ""
-			subPoll.activeSub = sub
-			subPoll.running = true
-		}
+		if (subPoll.running) { if (subPoll.activeSub !== sub) subPoll.queuedSub = sub }
+		else { subPoll.queuedSub = ""; subPoll.activeSub = sub; subPoll.running = true }
 	}
 	function pollCurrentView() {
-		if (centerMode === "overview") overviewPoll.running = true
-		else if (centerMode === "system") {
+		if (centerMode === "overview") {
+			if (niriSocket !== "" && niriWindows.length > 0) syncNiriWindows()
+			else overviewPoll.running = true
+		} else if (centerMode === "system") {
 			if (sysSubmenu === "") sysPoll.running = true
 			else if (sysSubmenu === "cpu") { statPoll.running = true; diskPoll.running = true }
 			else if (sysSubmenu === "battery") { if (hasBattery && batHistory.length === 0) batHistory = [batPct]; if (hasBattery) batPoll.running = true }
@@ -747,7 +767,7 @@ ShellRoot {
 		if (mode === "launcher") { searchQuery = ""; selectedAppIndex = 0 }
 		else if (mode === "calendar" || mode === "none") { let d = new Date(); if (mode === "calendar" || calMonth !== d.getMonth() || calYear !== d.getFullYear()) { calMonth = d.getMonth(); calYear = d.getFullYear(); selectedDateIso = todayIso; updateCalendar() } }
 		centerMode = mode
-		if (mode === "overview") overviewPoll.running = true
+		if (mode === "overview") pollCurrentView()
 		else if (mode === "system") { sysPoll.running = true; requestSubPoll("prefetch") }
 	}
 	function openSubmenu(sub) { clearSubState(); sysSubmenu = sub; if (sub !== "") pollCurrentView() }
@@ -796,30 +816,17 @@ ShellRoot {
 			xhr.open("GET", url)
 			xhr.onreadystatechange = function() {
 				if (xhr.readyState !== XMLHttpRequest.DONE) return
-				if (xhr.status >= 200 && xhr.status < 300) {
-					try { cb(JSON.parse(xhr.responseText)) } catch (e) { cb(null) }
-				} else cb(null)
+				if (xhr.status >= 200 && xhr.status < 300) { try { cb(JSON.parse(xhr.responseText)) } catch (e) { cb(null) } }
+				else cb(null)
 			}
 			xhr.send()
 		} catch (e) { cb(null) }
 	}
 	function wInfo(code) {
-		let wc = parseInt(code) || 0
-		if (wc === 0) return ["Clear", "󰖙"]
-		if (wc === 1) return ["Mainly clear", "󰖕"]
-		if (wc === 2) return ["Partly cloudy", "󰖕"]
-		if (wc === 3) return ["Overcast", "󰖐"]
-		if (wc === 45 || wc === 48) return ["Fog", "󰖑"]
-		if (wc === 51 || wc === 53 || wc === 55) return ["Drizzle", "󰖗"]
-		if ([61, 63, 65, 80, 81, 82].indexOf(wc) >= 0) return ["Rain", "󰖗"]
-		if ([71, 73, 75, 77, 85, 86].indexOf(wc) >= 0) return ["Snow", "󰖘"]
-		if (wc === 95 || wc === 96 || wc === 99) return ["Thunderstorm", "󰖓"]
-		return ["Cloudy", "󰖕"]
+		const m = { 0: ["Clear", "󰖙"], 1: ["Mainly clear", "󰖕"], 2: ["Partly cloudy", "󰖕"], 3: ["Overcast", "󰖐"], 45: ["Fog", "󰖑"], 48: ["Fog", "󰖑"], 51: ["Drizzle", "󰖗"], 53: ["Drizzle", "󰖗"], 55: ["Drizzle", "󰖗"], 61: ["Rain", "󰖗"], 63: ["Rain", "󰖗"], 65: ["Rain", "󰖗"], 80: ["Rain", "󰖗"], 81: ["Rain", "󰖗"], 82: ["Rain", "󰖗"], 71: ["Snow", "󰖘"], 73: ["Snow", "󰖘"], 75: ["Snow", "󰖘"], 77: ["Snow", "󰖘"], 85: ["Snow", "󰖘"], 86: ["Snow", "󰖘"], 95: ["Thunderstorm", "󰖓"], 96: ["Thunderstorm", "󰖓"], 99: ["Thunderstorm", "󰖓"] }
+		return m[parseInt(code) || 0] || ["Cloudy", "󰖕"]
 	}
-	function fmtTemp(v) {
-		if (v === null || v === undefined || isNaN(Number(v))) return "--"
-		let n = Math.round(Number(v)); return (n > 0 ? "+" : "") + n + "°C"
-	}
+	function fmtTemp(v) { if (v === null || v === undefined || isNaN(Number(v))) return "--"; let n = Math.round(Number(v)); return (n > 0 ? "+" : "") + n + "°C" }
 	function saveWeatherLoc(val) { weatherSavedLoc = val; writeConfigFile("weather.loc", val) }
 	function fetchWeather(cmd) {
 		let seq = ++weatherReqSeq, c = String(cmd || "")
@@ -836,27 +843,21 @@ ShellRoot {
 				if (!w || !w.current || !w.daily) { finish(); return }
 				let cur = w.current, dl = w.daily, ci = wInfo(cur.weather_code)
 				let tS = fmtTemp(cur.temperature_2m), fS = fmtTemp(cur.apparent_temperature)
-				let wind = Math.round(Number(cur.wind_speed_10m || 0)) + " km/h"
-				let hum = Math.round(Number(cur.relative_humidity_2m || 0)) + "%"
-				let precipV = Number(cur.precipitation || 0).toFixed(1) + " mm"
-				let uvs = dl.uv_index_max || [], uv0 = String(Math.round(Number(uvs[0] || 0)))
+				let wind = Math.round(Number(cur.wind_speed_10m || 0)) + " km/h", hum = Math.round(Number(cur.relative_humidity_2m || 0)) + "%"
+				let precipV = Number(cur.precipitation || 0).toFixed(1) + " mm", uvs = dl.uv_index_max || [], uv0 = String(Math.round(Number(uvs[0] || 0)))
 				let press = Math.round(Number(cur.surface_pressure || 1013)) + " hPa"
-				let days = {}, dts = dl.time || [], wcs = dl.weather_code || []
-				let tmaxs = dl.temperature_2m_max || [], tmins = dl.temperature_2m_min || []
-				let fmaxs = dl.apparent_temperature_max || [], fmins = dl.apparent_temperature_min || []
-				let psums = dl.precipitation_sum || [], pprobs = dl.precipitation_probability_max || []
-				let wmaxs = dl.wind_speed_10m_max || [], srs = dl.sunrise || [], sss = dl.sunset || []
+				let days = {}, dts = dl.time || [], wcs = dl.weather_code || [], tmaxs = dl.temperature_2m_max || [], tmins = dl.temperature_2m_min || []
+				let fmaxs = dl.apparent_temperature_max || [], fmins = dl.apparent_temperature_min || [], psums = dl.precipitation_sum || []
+				let pprobs = dl.precipitation_probability_max || [], wmaxs = dl.wind_speed_10m_max || [], srs = dl.sunrise || [], sss = dl.sunset || []
 				for (let i = 0; i < dts.length; i++) {
 					let iso = dts[i], di = wInfo(wcs[i]), ppr = pprobs[i], wm = wmaxs[i], duv = uvs[i]
-					let sr = String(srs[i] || "").slice(-5) || "--:--", ss = String(sss[i] || "").slice(-5) || "--:--"
 					days[iso] = {
-						"iso": iso, "icon": di[1], "cond": di[0],
-						"max": fmtTemp(tmaxs[i]), "min": fmtTemp(tmins[i]),
+						"iso": iso, "icon": di[1], "cond": di[0], "max": fmtTemp(tmaxs[i]), "min": fmtTemp(tmins[i]),
 						"fmax": fmtTemp(fmaxs[i]), "fmin": fmtTemp(fmins[i]),
 						"wind": (wm !== null && wm !== undefined) ? (Math.round(Number(wm)) + " km/h") : "--",
 						"rain": Number(psums[i] || 0).toFixed(1) + " mm" + ((ppr !== null && ppr !== undefined) ? (" • " + Math.round(Number(ppr)) + "%") : ""),
 						"uv": (duv !== null && duv !== undefined) ? ("UV " + Math.round(Number(duv))) : "UV --",
-						"sun": sr + " / " + ss
+						"sun": (String(srs[i] || "").slice(-5) || "--:--") + " / " + (String(sss[i] || "").slice(-5) || "--:--")
 					}
 				}
 				root.weatherShort = ci[1] + " " + tS; root.weatherFullLoc = fullLoc
@@ -870,9 +871,8 @@ ShellRoot {
 			if (idx >= urls.length) { finish(); return }
 			httpGetJson(urls[idx], function(g) {
 				if (seq !== weatherReqSeq) return
-				if (g && g.latitude !== null && g.latitude !== undefined && g.longitude !== null && g.longitude !== undefined) {
-					loadForecast(g.latitude, g.longitude, [g.city, g.region, g.country])
-				} else fetchByIp(idx + 1)
+				if (g && g.latitude !== null && g.latitude !== undefined && g.longitude !== null && g.longitude !== undefined) loadForecast(g.latitude, g.longitude, [g.city, g.region, g.country])
+				else fetchByIp(idx + 1)
 			})
 		}
 		function geocode(name, onFound, onMiss) {
@@ -897,9 +897,8 @@ ShellRoot {
 				if (saved !== "" && saved !== custom) geocode(saved, loadForecast, function() { fetchByIp(0) })
 				else fetchByIp(0)
 			})
-		} else if (saved !== "") {
-			geocode(saved, loadForecast, function() { fetchByIp(0) })
-		} else fetchByIp(0)
+		} else if (saved !== "") geocode(saved, loadForecast, function() { fetchByIp(0) })
+		else fetchByIp(0)
 	}
 	function applyWeatherLoc(val) {
 		let v = String(val || "").trim(); weatherLocPrompt = false; weatherLoading = true
@@ -920,8 +919,7 @@ ShellRoot {
 		if (!mon || !mon.name) return
 		lastDispRaw = ""
 		runAndPoll(isHyprland ? ("hyprctl keyword monitor " + mon.name + "," + (mode || mon.curMode) + ",auto," + (scale || mon.scale)) : ("niri msg output " + shQuote(mon.name) + (mode ? (" mode " + mode) : (" scale " + scale))))
-		displayPollTimer.restart()
-		scheduleWallRefresh()
+		displayPollTimer.restart(); scheduleWallRefresh()
 	}
 	function syncLiveMedia() {
 		let ok = animWallpapers && (isVideoFile || isAnimatedGif) && wallpaperPath !== ""
@@ -933,11 +931,9 @@ ShellRoot {
 		if (isVM) return
 		cfgEnableBlur = !cfgEnableBlur
 		let extra = ""
-		if (isHyprland) {
-			extra = "hyprctl keyword decoration:blur:enabled " + (cfgEnableBlur ? "true" : "false") + " >/dev/null 2>&1; "
-		} else {
-			let b = cfgEnableBlur ? "true" : "false"
-			let s = cfgEnableBlur ? "off" : "on"
+		if (isHyprland) extra = "hyprctl keyword decoration:blur:enabled " + (cfgEnableBlur ? "true" : "false") + " >/dev/null 2>&1; "
+		else {
+			let b = cfgEnableBlur ? "true" : "false", s = cfgEnableBlur ? "off" : "on"
 			extra = "f=" + shQuote(homeDir + "/.config/niri/config.kdl") + "; [ -f \"$f\" ] && sed -i -E -e 's|blur (true|false) // qs-blur|blur " + b + " // qs-blur|g' -e 's|(on|off) // qs-shadow|" + s + " // qs-shadow|g' \"$f\" 2>/dev/null; "
 		}
 		saveJsonBool("uiBlur", cfgEnableBlur, extra)
@@ -947,11 +943,7 @@ ShellRoot {
 	function toggleBluetooth() { if (hasBtAdapter) runAndPoll(btEnabled ? "bluetoothctl power off; rfkill block bluetooth" : "rfkill unblock bluetooth; bluetoothctl power on") }
 	function toggleBtDevice(mac, connected, paired) {
 		if (btActionProc.running || !mac) return
-		btBusyMac = mac
-		btActionProc.targetMac = mac
-		btActionProc.doDisconnect = connected
-		btActionProc.isPaired = paired
-		btActionProc.running = true
+		btBusyMac = mac; btActionProc.targetMac = mac; btActionProc.doDisconnect = connected; btActionProc.isPaired = paired; btActionProc.running = true
 	}
 	function togglePrimaryNetwork() { if (ethIface !== "" && (!hasWifiHw || ethConnected)) toggleEthernet(); else if (hasWifiHw) runAndPoll("nmcli radio wifi " + (wifiEnabled ? "off" : "on")) }
 	function applyNightLight() { runCmd("pkill -u \"$UID\" -x wlsunset 2>/dev/null" + (nightLightOn ? ("; wlsunset -t " + nightLightTemp + " -T " + (nightLightTemp + 1) + " &") : "")) }
@@ -972,7 +964,13 @@ ShellRoot {
 	onOnBatteryChanged: { if (pwrLoaded) pwrSwitchTimer.restart() }
 	onMediaCardOpenChanged: { if (mediaCardOpen) syncMediaProg() }
 	onTodayIsoChanged: { if (centerMode === "calendar") updateCalendar() }
-	Component.onCompleted: { updateCalendar(); if (hasBattery && batHistory.length === 0) batHistory = [batPct]; initPoll.running = true; runFastPoll(false); checkFirstRunNiri() }
+	Component.onCompleted: {
+		updateCalendar()
+		if (hasBattery && batHistory.length === 0) batHistory = [batPct]
+		initPoll.running = true
+		if (hyprSig !== "") hyprPoll.running = true
+		checkFirstRunNiri()
+	}
 
 	FileView {
 		id: eventsFile; path: root.homeDir + "/.config/quickshell/events.json"; watchChanges: true
@@ -1001,8 +999,7 @@ ShellRoot {
 							if (["suspend", "hibernate", "suspend-then-hibernate", "lock", "ignore"].indexOf(d[k].lid) >= 0) copy[k].lid = d[k].lid
 						}
 					}
-					root.pwrCfg = copy
-					root.pwrLoaded = true
+					root.pwrCfg = copy; root.pwrLoaded = true
 				}
 			} catch (e) {}
 		}
@@ -1053,46 +1050,13 @@ ShellRoot {
 	Timer { id: wsCollapseTimer; interval: root.cfgBarAutoCloseMs; onTriggered: root.wsExpanded = false }
 	Timer { id: autoCloseTimer; interval: root.cfgBarAutoCloseMs; onTriggered: { if ((root.centerMode === "calendar" || root.centerMode === "system") && !root.hasTextPrompt) root.setPanel("none") } }
 	Timer { id: popupTimer; interval: 5000; onTriggered: root.popupNotifications = [] }
-	Timer { id: evDebounce; interval: 50; repeat: false; onTriggered: root.runFastPoll(false) }
+	Timer { id: hyprDebounce; interval: 45; repeat: false; onTriggered: hyprPoll.running = true }
+	Timer { id: fsDebounce; interval: 60; repeat: false; onTriggered: root.runDpmsFsPoll(false, true) }
+	Timer { id: brightDebounce; interval: 35; repeat: false; onTriggered: { if (root.hasBacklight && !brightPoll.running) brightPoll.running = true } }
 	Timer { id: wallSwitchTimeout; interval: 10000; onTriggered: root.wallSwitching = false }
 	Timer { id: brightApplyTimer; interval: 45; repeat: false; onTriggered: { if (root.brightnessPct !== root.lastSentBright) { root.lastSentBright = root.brightnessPct; root.runCmd("brightnessctl s " + root.brightnessPct + "%") } } }
 	Timer { id: nightLightApplyTimer; interval: 80; repeat: false; onTriggered: root.applyNightLight() }
 	Timer { id: displayPollTimer; interval: 800; repeat: false; onTriggered: { if (root.sysSubmenu === "display") root.requestSubPoll("display") } }
-	Process {
-		id: btActionProc
-		property string targetMac: ""
-		property bool doDisconnect: false
-		property bool isPaired: false
-		environment: ({ "QS_BT_MAC": targetMac, "QS_BT_DISC": doDisconnect ? "1" : "0", "QS_BT_PAIRED": isPaired ? "1" : "0" })
-		command: ["bash", "-c", "
-			mac=\"$QS_BT_MAC\"
-			[[ -n \"$mac\" ]] || exit 0
-			if [[ \"$QS_BT_DISC\" == \"1\" ]]; then
-				timeout 8 bluetoothctl disconnect \"$mac\" >/dev/null 2>&1
-			else
-				timeout 5 bluetoothctl power on >/dev/null 2>&1
-				if [[ \"$QS_BT_PAIRED\" != \"1\" ]] && ! bluetoothctl info \"$mac\" 2>/dev/null | grep -q 'Paired: yes'; then
-					timeout 18 bash -c '
-						mac=\"$1\"
-						(
-							printf \"agent NoInputNoOutput\\ndefault-agent\\npair %s\\n\" \"$mac\"
-							for _ in 1 2 3 4 5 6 7 8; do
-								sleep 1
-								bluetoothctl info \"$mac\" 2>/dev/null | grep -q \"Paired: yes\" && break
-							done
-							printf \"trust %s\\nconnect %s\\n\" \"$mac\" \"$mac\"
-							sleep 2
-							printf \"quit\\n\"
-						) | bluetoothctl >/dev/null 2>&1
-					' _ \"$mac\"
-				else
-					timeout 5 bluetoothctl trust \"$mac\" >/dev/null 2>&1
-					timeout 10 bluetoothctl connect \"$mac\" >/dev/null 2>&1
-				fi
-			fi
-		"]
-		onExited: { root.btBusyMac = ""; deferPollTimer.restart() }
-	}
 	Timer { id: deferPollTimer; interval: 55; repeat: false; onTriggered: root.pollCurrentView() }
 	Timer { interval: 1500; running: root.centerMode === "system" && root.sysSubmenu === "cpu" && !root.screenLocked && !root.isMonitorDpmsOff; repeat: true; onTriggered: statPoll.running = true }
 	Timer { interval: 120000; running: root.hasBattery; repeat: true; onTriggered: root.batHistory = root.pushHist(root.batHistory, root.batPct, 720) }
@@ -1113,7 +1077,7 @@ ShellRoot {
 				if (root.centerMode === "system" && root.subPollTabs.indexOf(root.sysSubmenu) >= 0 && tick % (root.sysSubmenu === "bt" ? 8 : 4) === 0) root.requestSubPoll(root.sysSubmenu)
 				if (root.weatherShort.includes("--") && tick > 0 && tick % (highFreq ? 300 : (medFreq ? 60 : 5)) === 0) root.fetchWeather("")
 			}
-			if ((root.animWallpapers || root.isMonitorDpmsOff) && (!highFreq || tick % 15 === 0)) root.runFastPoll(true)
+			if ((root.animWallpapers || root.isMonitorDpmsOff) && (!highFreq || tick % 15 === 0)) root.runDpmsFsPoll(true, root.animWallpapers && root.niriSocket !== "")
 			tick = (tick + 1) % 3600
 		}
 	}
@@ -1130,15 +1094,57 @@ ShellRoot {
 	IpcHandler { target: "theme"; function reload(): void { colorFile.reload() } }
 	IpcHandler { target: "bar"; function toggle(): void { root.barVisible = !root.barVisible } }
 
-	// === SYSTEM POLLERS & EVENT STREAMS ===
+	// === SYSTEM POLLERS & ZERO-FORK EVENT STREAMS ===
 	Process {
 		id: wmStream; running: !root.screenLocked && (root.niriSocket !== "" || root.hyprSig !== "")
 		command: root.niriSocket !== "" ? ["niri", "msg", "-j", "event-stream"] : ["bash", "-c", "exec socat -U - \"UNIX-CONNECT:${XDG_RUNTIME_DIR:-/run/user/$UID}/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket2.sock\" 2>/dev/null"]
 		stdout: SplitParser {
 			onRead: data => {
 				if (root.niriSocket !== "") {
-					if (data.includes("WorkspaceActivated") || data.includes("WorkspacesChanged") || data.includes("WorkspaceActiveWindowChanged") || data.includes("WindowClosed") || (root.animWallpapers && (data.includes("WindowFocusChanged") || data.includes("WindowOpenedOrChanged")))) evDebounce.restart()
-				} else if (data.startsWith("workspace") || data.startsWith("createworkspace") || data.startsWith("destroyworkspace") || (root.animWallpapers && (data.startsWith("activewindow") || data.startsWith("fullscreen")))) evDebounce.restart()
+					try {
+						let ev = JSON.parse(data)
+						if (ev.WorkspacesChanged && Array.isArray(ev.WorkspacesChanged.workspaces)) {
+							root.niriWorkspaces = ev.WorkspacesChanged.workspaces
+							root.syncNiriWorkspaces()
+						} else if (ev.WorkspaceActivated) {
+							let id = ev.WorkspaceActivated.id, foc = Boolean(ev.WorkspaceActivated.focused), tOut = null
+							for (let i = 0; i < root.niriWorkspaces.length; i++) if (root.niriWorkspaces[i].id === id) { tOut = root.niriWorkspaces[i].output; break }
+							if (tOut !== null) {
+								for (let i = 0; i < root.niriWorkspaces.length; i++) {
+									let w = root.niriWorkspaces[i]
+									if (w.output === tOut) w.is_active = (w.id === id)
+									if (foc) w.is_focused = (w.id === id)
+								}
+								root.syncNiriWorkspaces()
+							}
+						} else if (ev.WorkspaceActiveWindowChanged) {
+							let wid = ev.WorkspaceActiveWindowChanged.workspace_id, aid = ev.WorkspaceActiveWindowChanged.active_window_id
+							for (let i = 0; i < root.niriWorkspaces.length; i++) if (root.niriWorkspaces[i].id === wid) { root.niriWorkspaces[i].active_window_id = aid; break }
+							root.syncNiriWorkspaces()
+						} else if (ev.WindowsChanged && Array.isArray(ev.WindowsChanged.windows)) {
+							root.niriWindows = ev.WindowsChanged.windows
+							if (root.centerMode === "overview") root.syncNiriWindows()
+							if (root.animWallpapers) fsDebounce.restart()
+						} else if (ev.WindowOpenedOrChanged && ev.WindowOpenedOrChanged.window) {
+							let nw = ev.WindowOpenedOrChanged.window, found = false
+							for (let i = 0; i < root.niriWindows.length; i++) if (root.niriWindows[i].id === nw.id) { root.niriWindows[i] = nw; found = true; break }
+							if (!found) root.niriWindows.push(nw)
+							if (root.centerMode === "overview") root.syncNiriWindows()
+							if (root.animWallpapers && nw.is_focused) fsDebounce.restart()
+						} else if (ev.WindowClosed) {
+							let cid = ev.WindowClosed.id
+							root.niriWindows = root.niriWindows.filter(w => w.id !== cid)
+							if (root.centerMode === "overview") root.syncNiriWindows()
+							if (root.animWallpapers) fsDebounce.restart()
+						} else if (ev.WindowFocusChanged) {
+							let fid = ev.WindowFocusChanged.id
+							for (let i = 0; i < root.niriWindows.length; i++) root.niriWindows[i].is_focused = (root.niriWindows[i].id === fid)
+							if (root.animWallpapers) fsDebounce.restart()
+						}
+					} catch (e) {}
+				} else if (data.startsWith("workspace") || data.startsWith("createworkspace") || data.startsWith("destroyworkspace") || (root.animWallpapers && (data.startsWith("activewindow") || data.startsWith("fullscreen")))) {
+					hyprDebounce.restart()
+				}
 			}
 		}
 	}
@@ -1146,7 +1152,21 @@ ShellRoot {
 	Process {
 		id: backlightStream; running: root.hasBacklight && !root.screenLocked
 		command: ["udevadm", "monitor", "-u", "-s", "backlight"]
-		stdout: SplitParser { onRead: data => { if (data.includes("backlight")) evDebounce.restart() } }
+		stdout: SplitParser { onRead: data => { if (data.includes("backlight")) brightDebounce.restart() } }
+	}
+
+	Process {
+		id: brightPoll
+		command: ["cat", root.backlightDir + "/brightness"]
+		stdout: SplitParser {
+			onRead: data => {
+				let cur = parseInt(data.trim())
+				if (isNaN(cur) || root.backlightMax <= 0) return
+				let b = Math.max(0, Math.min(100, Math.round(cur * 100 / root.backlightMax)))
+				if (root.lastBrightnessPct !== -1 && b !== root.lastBrightnessPct) root.triggerOsd("brightness")
+				root.brightnessPct = b; root.lastBrightnessPct = b; root.lastSentBright = b
+			}
+		}
 	}
 
 	Process {
@@ -1156,9 +1176,16 @@ ShellRoot {
 			ram_sl=$(udevadm info /sys/devices/virtual/dmi/id 2>/dev/null | awk -F= '/MEMORY_ARRAY_NUM_DEVICES=/{tot=$2} /MEMORY_DEVICE_[0-9]+_SIZE=/{used++; sz=int($2/1073741824); if(sz>0) s=(s?s\"+\":\"\") sz\"G\"} /MEMORY_DEVICE_[0-9]+_TYPE=/ && tp==\"\" && $2!=\"Unknown\"{tp=$2} END{if(used>0) printf \"%d/%d slots (%s%s)\", used, (tot>used?tot:used), s, (tp?\" \"tp:\"\")}')
 			[[ -z \"$ram_sl\" ]] && ram_sl=\"1/1 slot (Unified / VM)\"
 			has_bat=0; for bd in /sys/class/power_supply/BAT*; do [[ -d \"$bd\" ]] && { has_bat=1; break; }; done
-			has_bl=0; for bl in /sys/class/backlight/*; do [[ -d \"$bl\" ]] && { has_bl=1; break; }; done
+			bl_dir=\"\"; bl_max=100; bl_pct=100
+			for bl in /sys/class/backlight/*; do
+				if [[ -r \"$bl/brightness\" && -r \"$bl/max_brightness\" ]]; then
+					bl_dir=\"$bl\"; bl_max=$(<\"$bl/max_brightness\")
+					(( bl_max > 0 )) && bl_pct=$(( $(<\"$bl/brightness\") * 100 / bl_max ))
+					break
+				fi
+			done
 			can_hib=0; grep -qw disk /sys/power/state 2>/dev/null && grep -qE '(^| )resume=' /proc/cmdline 2>/dev/null && ! grep -qE '(^| )hibernate=no( |$)' /proc/cmdline 2>/dev/null && ! grep -qE '\\[(integrity|confidentiality)\\]' /sys/kernel/security/lockdown 2>/dev/null && can_hib=1
-			printf '%s|%s|%s|%s threads|%s|%d|%d|%d\\n' \"$(awk -F': ' '/model name/{print $2; exit}' /proc/cpuinfo)\" \"$(uname -r)\" \"${u%,}\" \"$(nproc 2>/dev/null || echo 4)\" \"$ram_sl\" \"$has_bat\" \"$can_hib\" \"$has_bl\"
+			printf '%s|%s|%s|%s threads|%s|%d|%d|%s|%d|%d\\n' \"$(awk -F': ' '/model name/{print $2; exit}' /proc/cpuinfo)\" \"$(uname -r)\" \"${u%,}\" \"$(nproc 2>/dev/null || echo 4)\" \"$ram_sl\" \"$has_bat\" \"$can_hib\" \"$bl_dir\" \"$bl_max\" \"$bl_pct\"
 		"]
 		stdout: SplitParser {
 			onRead: data => {
@@ -1175,8 +1202,67 @@ ShellRoot {
 						root.pwrCfg = copy
 					}
 				}
-				if (p.length >= 8) root.hasBacklight = (p[7] === "1")
+				if (p.length >= 10) {
+					root.backlightDir = p[7]; root.backlightMax = parseInt(p[8]) || 100
+					let bp = parseInt(p[9]) || 100
+					root.brightnessPct = bp; root.lastBrightnessPct = bp; root.lastSentBright = bp
+				}
 				root.audioReady = true
+			}
+		}
+	}
+
+	Process {
+		id: hyprPoll
+		environment: ({ "QS_ANIM": root.animWallpapers ? "1" : "0" })
+		command: ["bash", "-c", "
+			ws=$({ hyprctl activeworkspace -j; hyprctl workspaces -j; } 2>/dev/null | jq -rs 'if length>=2 then (.[0].id // 1) as $act | ([.[1][]? | select((.id // 0) > 0 and (.windows // 0) > 0) | .id]) as $occ | (([5, (if $act > 0 and $act <= 10 then $act else 1 end)] + [$occ[] | select(. <= 10)]) | max) as $mx | [range(1; $mx + 1) | . as $i | ($i|tostring) + \":\" + (if $i == $act then \"1\" else \"0\" end) + \":\" + (if ($occ | index($i)) != null then \"1\" else \"0\" end)] | join(\" \") else empty end' 2>/dev/null)
+			fs=0; [[ \"$QS_ANIM\" == \"1\" ]] && hyprctl activewindow -j 2>/dev/null | grep -qE '\"fullscreen\": *(1|2|true)' && fs=1
+			printf '%s|%d\\n' \"$ws\" \"$fs\"
+		"]
+		stdout: SplitParser {
+			onRead: data => {
+				let p = data.trim().split("|"); if (p.length < 2) return
+				let items = p[0].trim().split(/\s+/), list = [], cur = root.lastActiveWs
+				for (let i = 0; i < items.length; i++) {
+					let kv = items[i].split(":")
+					if (kv.length === 3) { let idx = parseInt(kv[0]), act = kv[1] === "1"; if (act) cur = idx; list.push({ "idx": idx, "active": act, "occupied": kv[2] === "1" || act }) }
+				}
+				root.applyWorkspaceState(list, cur)
+				root.hasActiveFullWindow = (p[1] === "1")
+			}
+		}
+	}
+
+	Process {
+		id: dpmsFsPoll
+		property bool checkDpms: false; property bool checkFs: false
+		environment: ({ "QS_DPMS_CHK": checkDpms ? "1" : "0", "QS_FS_CHK": checkFs ? "1" : "0" })
+		command: ["bash", "-c", "
+			fs=-1; dpms=-1
+			if [[ \"$QS_FS_CHK\" == \"1\" && -n \"$NIRI_SOCKET\" ]]; then
+				fs=0; niri msg focused-window 2>/dev/null | grep -qiE 'fullscreen.*yes|is_fullscreen.*true' && fs=1
+			fi
+			if [[ \"$QS_DPMS_CHK\" == \"1\" ]]; then
+				dpms=0; conn=0; on_c=0
+				for cd in /sys/class/drm/card*-*; do
+					base=\"${cd##*/}\"; card=\"${base%%-*}\"; rstat=\"\"; bv=\"1\"
+					[[ -r \"/sys/class/drm/$card/device/power/runtime_status\" ]] && read -r rstat < \"/sys/class/drm/$card/device/power/runtime_status\" 2>/dev/null || true
+					[[ -r \"/sys/class/drm/$card/device/boot_vga\" ]] && read -r bv < \"/sys/class/drm/$card/device/boot_vga\" 2>/dev/null || true
+					[[ \"$rstat\" == \"suspended\" && \"$bv\" == \"0\" ]] && continue
+					[[ -r \"$cd/status\" && -r \"$cd/dpms\" ]] || continue
+					read -r st < \"$cd/status\" 2>/dev/null || continue; [[ \"$st\" == \"connected\" ]] || continue
+					conn=$((conn+1)); read -r ds < \"$cd/dpms\" 2>/dev/null || continue; [[ \"$ds\" == \"On\" ]] && on_c=$((on_c+1))
+				done
+				(( conn > 0 && on_c == 0 )) && dpms=1
+			fi
+			printf '%d|%d\\n' \"$fs\" \"$dpms\"
+		"]
+		stdout: SplitParser {
+			onRead: data => {
+				let p = data.trim().split("|"); if (p.length < 2) return
+				if (p[0] === "0" || p[0] === "1") root.hasActiveFullWindow = (p[0] === "1")
+				if (p[1] === "0" || p[1] === "1") root.isMonitorDpmsOff = (p[1] === "1")
 			}
 		}
 	}
@@ -1214,12 +1300,7 @@ ShellRoot {
 			d_sec=$(df -Ph | awk '$6 ~ /^\\/media\\//{printf \"%s: %s / %s (%s)\", $6, $3, $2, $5; exit}')
 			printf '%s|%s\\n' \"$d_root\" \"${d_sec:-No secondary drive}\"
 		"]
-		stdout: SplitParser {
-			onRead: data => {
-				let p = data.trim().split("|")
-				if (p.length >= 3) { root.diskRootInfo = p[0]; root.diskRootPct = parseInt(p[1]) || 0; root.diskSecInfo = p[2] }
-			}
-		}
+		stdout: SplitParser { onRead: data => { let p = data.trim().split("|"); if (p.length >= 3) { root.diskRootInfo = p[0]; root.diskRootPct = parseInt(p[1]) || 0; root.diskSecInfo = p[2] } } }
 	}
 
 	Process {
@@ -1268,58 +1349,6 @@ ShellRoot {
 	}
 
 	Process {
-		id: fastPoll
-		property bool checkDpms: false
-		environment: ({ "QS_ANIM": root.animWallpapers ? "1" : "0", "QS_DPMS_CHK": (checkDpms && (root.animWallpapers || root.isMonitorDpmsOff)) ? "1" : "0" })
-		command: ["bash", "-c", "
-			b=100; for bd in /sys/class/backlight/*; do if [[ -f \"$bd/brightness\" && -f \"$bd/max_brightness\" ]]; then max=$(<\"$bd/max_brightness\"); (( max > 0 )) && b=$(( $(<\"$bd/brightness\") * 100 / max )); break; fi; done
-			fs=0; dpms=0
-			if [[ -n \"$NIRI_SOCKET\" ]]; then
-				ws=$(niri msg -j workspaces 2>/dev/null | jq -r '([.[] | select(.is_focused) | .output][0] // [.[] | select(.is_active) | .output][0] // .[0].output) as $o | [.[] | select(.output == $o)] | sort_by(.idx) | map((.idx|tostring)+\":\"+(if .is_active then \"1\" else \"0\" end)+\":\"+(if .active_window_id != null then \"1\" else \"0\" end)) | join(\" \")' 2>/dev/null)
-				[[ \"$QS_ANIM\" == \"1\" ]] && niri msg focused-window 2>/dev/null | grep -qiE 'fullscreen.*yes|is_fullscreen.*true' && fs=1
-			elif [[ -n \"$HYPRLAND_INSTANCE_SIGNATURE\" ]]; then
-				ws=$({ hyprctl activeworkspace -j; hyprctl workspaces -j; } 2>/dev/null | jq -rs 'if length>=2 then (.[0].id // 1) as $act | ([.[1][]? | select((.id // 0) > 0 and (.windows // 0) > 0) | .id]) as $occ | (([5, (if $act > 0 and $act <= 10 then $act else 1 end)] + [$occ[] | select(. <= 10)]) | max) as $mx | [range(1; $mx + 1) | . as $i | ($i|tostring) + \":\" + (if $i == $act then \"1\" else \"0\" end) + \":\" + (if ($occ | index($i)) != null then \"1\" else \"0\" end)] | join(\" \") else empty end' 2>/dev/null)
-				[[ \"$QS_ANIM\" == \"1\" ]] && hyprctl activewindow -j 2>/dev/null | grep -qE '\"fullscreen\": *(1|2|true)' && fs=1
-			fi
-			if [[ \"$QS_DPMS_CHK\" == \"1\" ]]; then
-				conn=0; on_c=0
-				for cd in /sys/class/drm/card*-*; do
-					base=\"${cd##*/}\"; card=\"${base%%-*}\"; rstat=\"\"; bv=\"1\"
-					[[ -r \"/sys/class/drm/$card/device/power/runtime_status\" ]] && read -r rstat < \"/sys/class/drm/$card/device/power/runtime_status\" 2>/dev/null || true
-					[[ -r \"/sys/class/drm/$card/device/boot_vga\" ]] && read -r bv < \"/sys/class/drm/$card/device/boot_vga\" 2>/dev/null || true
-					[[ \"$rstat\" == \"suspended\" && \"$bv\" == \"0\" ]] && continue
-					[[ -r \"$cd/status\" && -r \"$cd/dpms\" ]] || continue
-					read -r st < \"$cd/status\" 2>/dev/null || continue; [[ \"$st\" == \"connected\" ]] || continue
-					conn=$((conn+1)); read -r ds < \"$cd/dpms\" 2>/dev/null || continue; [[ \"$ds\" == \"On\" ]] && on_c=$((on_c+1))
-				done
-				(( conn > 0 && on_c == 0 )) && dpms=1
-			fi
-			printf '%s|%s|%d|%d\\n' \"$b\" \"$ws\" \"$fs\" \"$dpms\"
-		"]
-		stdout: SplitParser {
-			onRead: data => {
-				let p = data.trim().split("|"); if (p.length < 2) return
-				let b = parseInt(p[0]) || 100
-				if (root.lastBrightnessPct !== -1 && b !== root.lastBrightnessPct) root.triggerOsd("brightness")
-				root.brightnessPct = b; root.lastBrightnessPct = b; root.lastSentBright = b
-				let wsRaw = p[1].trim(), items = wsRaw.split(/\s+/), list = [], cur = root.lastActiveWs
-				for (let i = 0; i < items.length; i++) {
-					let kv = items[i].split(":")
-					if (kv.length === 3) { let idx = parseInt(kv[0]), act = kv[1] === "1"; if (act) cur = idx; list.push({ "idx": idx, "active": act, "occupied": kv[2] === "1" || act }) }
-				}
-				if (list.length > 0) {
-					list.sort((a, b) => a.idx - b.idx); root.workspacesList = list
-					if (root.lastWsSignature !== "" && wsRaw !== root.lastWsSignature) { root.lastActiveWs = cur; root.wsExpanded = true; wsCollapseTimer.restart() }
-					else root.lastActiveWs = cur
-					root.lastWsSignature = wsRaw
-				}
-				if (p.length >= 3) root.hasActiveFullWindow = (p[2] === "1")
-				if (p.length >= 4 && fastPoll.checkDpms && (root.animWallpapers || root.isMonitorDpmsOff)) root.isMonitorDpmsOff = (p[3] === "1")
-			}
-		}
-	}
-
-	Process {
 		id: sysPoll
 		command: ["bash", "-c", "
 			IFS='|' read -r e_dev e_st w_hw w_con <<< \"$(nmcli -t -f DEVICE,TYPE,STATE,CONNECTION dev 2>/dev/null | awk -F: '$2==\"ethernet\"&&ed==\"\"{ed=$1;es=$3} $2==\"wifi\"{wh=1;if($3==\"connected\"&&wc==\"\")wc=$4} END{printf \"%s|%s|%d|%s\",ed,es,wh+0,wc}')\"
@@ -1327,13 +1356,26 @@ ShellRoot {
 			if [[ \"$e_st\" == \"connected\" ]]; then e_on=1; e_ip=$(ip -4 -o addr show dev \"$e_dev\" 2>/dev/null | awk '{print $4; exit}'); [[ -z \"$e_ip\" ]] && e_ip=\"Connected\"; fi
 			w_rad=\"disabled\"; [[ \"$w_hw\" == \"1\" ]] && w_rad=$(nmcli radio wifi 2>/dev/null)
 			if [[ -n \"$w_con\" ]]; then net=\"$w_con\"; elif [[ \"$e_on\" -eq 1 ]]; then net=\"Ethernet\"; else net=\"Offline\"; fi
-			if ! compgen -G '/sys/class/bluetooth/hci*' >/dev/null 2>&1 || ! timeout 2 bluetoothctl list 2>/dev/null | grep -q '^Controller'; then bt_hw=0; bt_en=0; bt_name=\"No Adapter\"
-			else
-				bt_hw=1
-				if rfkill list bluetooth 2>/dev/null | grep -q 'Soft blocked: yes' || ! timeout 2 bluetoothctl show 2>/dev/null | grep -q 'Powered: yes'; then bt_en=0; bt_name=\"Off\"
-				else bt_en=1; bt_c=$(timeout 2 bluetoothctl info 2>/dev/null | awk -F': ' '/Name:/{print $2; exit}'); bt_name=\"${bt_c:-On}\"; fi
+			bt_hw=0; bt_en=0; bt_name=\"No Adapter\"
+			if compgen -G '/sys/class/bluetooth/hci*' >/dev/null 2>&1; then
+				if rfkill list bluetooth 2>/dev/null | grep -q 'Soft blocked: yes'; then
+					bt_hw=1; bt_en=0; bt_name=\"Off\"
+				else
+					IFS='|' read -r bt_hw bt_en bt_name <<< \"$(printf 'list\\nshow\\ninfo\\nquit\\n' | timeout 2 bluetoothctl 2>/dev/null | awk '
+						{ gsub(/\\r/, \"\"); gsub(/\\033\\[[0-9;]*[A-Za-z]/, \"\") }
+						/^Controller / { hw=1 }
+						/Powered: yes/ { pw=1 }
+						/Connected: yes/ { con=1 }
+						/Device ([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}/ { in_dev=1 }
+						in_dev && /^[[:space:]]*Name:[[:space:]]*/ && !dname { sub(/^[[:space:]]*Name:[[:space:]]*/, \"\"); dname=$0 }
+						END {
+							if (!hw) printf \"0|0|No Adapter\"
+							else if (!pw) printf \"1|0|Off\"
+							else printf \"1|1|%s\", (con && dname != \"\" ? dname : \"On\")
+						}')\"
+				fi
 			fi
-			printf '%s|%d|%s|%d|%s|%s|%d|%d|%s\\n' \"${e_dev:-}\" \"$e_on\" \"$e_ip\" \"${w_hw:-0}\" \"${w_rad:-disabled}\" \"$net\" \"$bt_hw\" \"$bt_en\" \"$bt_name\"
+			printf '%s|%d|%s|%d|%s|%s|%d|%d|%s\\n' \"${e_dev:-}\" \"$e_on\" \"$e_ip\" \"${w_hw:-0}\" \"${w_rad:-disabled}\" \"$net\" \"${bt_hw:-0}\" \"${bt_en:-0}\" \"${bt_name:-No Adapter}\"
 		"]
 		stdout: SplitParser {
 			onRead: data => {
@@ -1349,8 +1391,7 @@ ShellRoot {
 
 	Process {
 		id: subPoll
-		property string activeSub: ""
-		property string queuedSub: ""
+		property string activeSub: ""; property string queuedSub: ""
 		environment: ({ "QS_SUB": activeSub, "QS_BT_EN": root.btEnabled ? "1" : "0" })
 		command: ["bash", "-c", "
 			sub=\"$QS_SUB\"
@@ -1365,15 +1406,9 @@ ShellRoot {
 					devs=$(timeout 2 bluetoothctl devices 2>/dev/null | awk '/^Device ([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}/{print; if(++n>=12) exit}')
 				fi
 				if [[ -n \"$devs\" ]]; then
-					{
-						printf '%s\\n' \"$devs\"
-						printf '%s\\n' '---INFO---'
-						awk '{printf \"info %s\\n\", $2} END{print \"quit\"}' <<< \"$devs\" | timeout 3 bluetoothctl 2>/dev/null
-					} | awk '
+					{ printf '%s\\n---INFO---\\n' \"$devs\"; awk '{printf \"info %s\\n\", $2} END{print \"quit\"}' <<< \"$devs\" | timeout 3 bluetoothctl 2>/dev/null; } | awk '
 						/^---INFO---$/ { mode=1; next }
-						!mode {
-							mac=$2; sub(/^Device[[:space:]]+[^[:space:]]+[[:space:]]*/, \"\"); name[mac]=($0!=\"\"?$0:mac); order[++cnt]=mac; next
-						}
+						!mode { mac=$2; sub(/^Device[[:space:]]+[^[:space:]]+[[:space:]]*/, \"\"); name[mac]=($0!=\"\"?$0:mac); order[++cnt]=mac; next }
 						{
 							gsub(/\\r/, \"\"); gsub(/\\033\\[[0-9;]*[A-Za-z]/, \"\")
 							if (match($0, /Device ([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}/)) { cur=substr($0, RSTART+7, 17); next }
@@ -1391,10 +1426,8 @@ ShellRoot {
 								if (p) paired=paired m \"^\" name[m] \";\"
 							}
 							printf \"BT:%s\\nPAIRED:%s\\n\", bts, paired
-						}
-					'
-				else
-					printf 'BT:\\nPAIRED:\\n'
+						}'
+				else printf 'BT:\\nPAIRED:\\n'
 				fi
 			fi
 			if [[ \"$sub\" == \"sound\" || \"$sub\" == \"mic\" || \"$sub\" == \"prefetch\" ]]; then
@@ -1431,6 +1464,27 @@ ShellRoot {
 			}
 		}
 	}
+
+	Process {
+		id: btActionProc
+		property string targetMac: ""; property bool doDisconnect: false; property bool isPaired: false
+		environment: ({ "QS_BT_MAC": targetMac, "QS_BT_DISC": doDisconnect ? "1" : "0", "QS_BT_PAIRED": isPaired ? "1" : "0" })
+		command: ["bash", "-c", "
+			mac=\"$QS_BT_MAC\"; [[ -n \"$mac\" ]] || exit 0
+			if [[ \"$QS_BT_DISC\" == \"1\" ]]; then timeout 8 bluetoothctl disconnect \"$mac\" >/dev/null 2>&1
+			else
+				timeout 5 bluetoothctl power on >/dev/null 2>&1
+				if [[ \"$QS_BT_PAIRED\" != \"1\" ]] && ! bluetoothctl info \"$mac\" 2>/dev/null | grep -q 'Paired: yes'; then
+					timeout 18 bash -c 'mac=\"$1\"; (printf \"agent NoInputNoOutput\\ndefault-agent\\npair %s\\n\" \"$mac\"; for _ in 1 2 3 4 5 6 7 8; do sleep 1; bluetoothctl info \"$mac\" 2>/dev/null | grep -q \"Paired: yes\" && break; done; printf \"trust %s\\nconnect %s\\n\" \"$mac\" \"$mac\"; sleep 2; printf \"quit\\n\") | bluetoothctl >/dev/null 2>&1' _ \"$mac\"
+				else
+					timeout 5 bluetoothctl trust \"$mac\" >/dev/null 2>&1
+					timeout 10 bluetoothctl connect \"$mac\" >/dev/null 2>&1
+				fi
+			fi
+		"]
+		onExited: { root.btBusyMac = ""; deferPollTimer.restart() }
+	}
+
 	// === NIRI OVERVIEW BACKDROP ===
 	Variants {
 		model: Quickshell.screens
@@ -1485,8 +1539,7 @@ ShellRoot {
 					sourceComponent: Item {
 						id: transRoot; anchors.fill: parent
 						property alias maskCanvas: oldMaskCanvas
-						property real prog: 0.0; property int fgw: 360; property int fgh: 202
-						property int sw: 640
+						property real prog: 0.0; property int fgw: 360; property int fgh: 202; property int sw: 640
 						property int sh: Math.max(240, Math.min(440, Math.round(sw * (height > 0 ? height : 900) / Math.max(1, width > 0 ? width : 1440))))
 						property int numInB: 120; property int numOutB: 180; property int lastInB: -1; property int lastOutB: -1; property real fillSz: 3.0
 						property var contourPts: []; property var inBuckets: []; property var outBuckets: []
@@ -1684,8 +1737,8 @@ ShellRoot {
 			required property var modelData
 			property int pad: (root.isHyprland && !root.blurActive) ? 10 : 0
 			property int scrW: modelData ? modelData.width : 1920
-			property bool panelExpanded: root.centerMode !== "none"
 			property bool isFocusTarget: root.activeScreen !== null ? (modelData === root.activeScreen) : (modelData === Quickshell.screens[0])
+			property bool panelExpanded: isFocusTarget && root.centerMode !== "none"
 			function grabKeyboardNow() {
 				if (!isFocusTarget) return
 				if (root.centerMode === "launcher" && !launcherSearchInput.activeFocus) launcherSearchInput.forceActiveFocus()
@@ -1697,7 +1750,7 @@ ShellRoot {
 				else {
 					hoverPreviewTimer.stop()
 					if (centerPill.hoverPreviewReady) previewHideTimer.restart()
-					if ((root.centerMode === "calendar" || root.centerMode === "system") && !root.hasTextPrompt) autoCloseTimer.restart()
+					if (isFocusTarget && (root.centerMode === "calendar" || root.centerMode === "system") && !root.hasTextPrompt) autoCloseTimer.restart()
 				}
 			}
 			Timer { id: focusTimer1; interval: 30; repeat: false; onTriggered: islandWin.grabKeyboardNow() }
@@ -1706,10 +1759,10 @@ ShellRoot {
 			Timer { id: leftHideTimer; interval: 220; repeat: false; onTriggered: { if (!leftHover.hovered) leftPill.hoverLatched = false } }
 			Connections {
 				target: root
-				function onCenterModeChanged() { centerPill.hoverPreviewReady = false; hoverPreviewTimer.stop(); if (root.centerMode === "launcher") { launcherSearchInput.text = ""; focusTimer1.restart() } }
-				function onWifiPromptSsidChanged() { if (root.wifiPromptSsid !== "") focusTimer1.restart() }
-				function onWeatherLocPromptChanged() { if (root.weatherLocPrompt) focusTimer1.restart() }
-				function onEventInputActiveChanged() { if (root.eventInputActive) focusTimer1.restart() }
+				function onCenterModeChanged() { centerPill.hoverPreviewReady = false; hoverPreviewTimer.stop(); if (root.centerMode === "launcher" && islandWin.isFocusTarget) { launcherSearchInput.text = ""; focusTimer1.restart() } }
+				function onWifiPromptSsidChanged() { if (root.wifiPromptSsid !== "" && islandWin.isFocusTarget) focusTimer1.restart() }
+				function onWeatherLocPromptChanged() { if (root.weatherLocPrompt && islandWin.isFocusTarget) focusTimer1.restart() }
+				function onEventInputActiveChanged() { if (root.eventInputActive && islandWin.isFocusTarget) focusTimer1.restart() }
 			}
 
 			// --- Left Pill Window (Workspaces & Media) ---
@@ -1801,10 +1854,10 @@ ShellRoot {
 					id: centerPill; anchors { top: parent.top; topMargin: islandWin.pad; horizontalCenter: parent.horizontalCenter }
 					property bool hoverPreviewReady: false
 					property bool isHoverPreview: hoverPreviewReady && root.centerMode === "none"
-					property bool isCalOpen: root.centerMode === "calendar"
-					property bool isSysOpen: root.centerMode === "system"
-					property bool isLauncherOpen: root.centerMode === "launcher"
-					property bool isOverviewOpen: root.centerMode === "overview"
+					property bool isCalOpen: islandWin.isFocusTarget && root.centerMode === "calendar"
+					property bool isSysOpen: islandWin.isFocusTarget && root.centerMode === "system"
+					property bool isLauncherOpen: islandWin.isFocusTarget && root.centerMode === "launcher"
+					property bool isOverviewOpen: islandWin.isFocusTarget && root.centerMode === "overview"
 					property bool isCalOrPrev: isCalOpen || isHoverPreview
 					property string expandedKey: isLauncherOpen ? "launcher" : (isOverviewOpen ? "overview" : (isSysOpen ? "system" : (isCalOrPrev ? "cal" : "")))
 					onIsHoverPreviewChanged: root.hoverPreviewActive = isHoverPreview
@@ -1875,6 +1928,7 @@ ShellRoot {
 								MouseArea {
 									id: hdrClockMouse; anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
 									onClicked: mouse => {
+										root.activeScreen = islandWin.modelData
 										if (mouse.button === Qt.RightButton) root.setPanel("system", true)
 										else if (mouse.button === Qt.MiddleButton) root.setPanel("launcher", true)
 										else if (centerPill.isHoverPreview) root.setPanel("calendar")
@@ -2253,11 +2307,7 @@ ShellRoot {
 										RowLayout {
 											anchors.fill: parent; anchors.margins: 7; spacing: 7
 											Repeater {
-												model: [
-													{ "icon": "󰏘", "col": root.color5, "act": "appearance" },
-													{ "icon": "󰻠", "col": root.color4, "act": "cpu" },
-													{ "icon": "󰐥", "col": root.color1, "act": "power" }
-												]
+												model: [{ "icon": "󰏘", "col": root.color5, "act": "appearance" }, { "icon": "󰻠", "col": root.color4, "act": "cpu" }, { "icon": "󰐥", "col": root.color1, "act": "power" }]
 												QsIconBox {
 													required property var modelData
 													icon: modelData.icon; baseFg: modelData.col; accentCol: modelData.col; hovered: sysPwrMouse.containsMouse
@@ -2323,9 +2373,7 @@ ShellRoot {
 										model: root.sysSubmenu === "battery" ? (root.hasBattery ? [
 											{ "key": "bat", "title": "On Battery", "icon": "󰁹", "active": root.onBattery, "col": root.color3 },
 											{ "key": "ac", "title": "On AC Power", "icon": "󰚥", "active": !root.onBattery, "col": root.color2 }
-										] : [
-											{ "key": "ac", "title": "On AC Power", "icon": "󰚥", "active": true, "col": root.color2 }
-										]) : []
+										] : [{ "key": "ac", "title": "On AC Power", "icon": "󰚥", "active": true, "col": root.color2 }]) : []
 										QsCard {
 											id: pwrCard; required property var modelData
 											property string srcKey: modelData.key
@@ -2348,22 +2396,14 @@ ShellRoot {
 													currentVal: pwrCard.cfg.profile; accentCol: pwrCard.modelData.col
 													onPicked: val => root.updatePowerSetting(pwrCard.srcKey, "profile", val, true, false)
 												}
-												QsDropHeader {
-													label: "Screen Off"; value: root.pwrMinLabel(pwrCard.cfg.screenOffMin)
-													expanded: pwrCard.openMenu === "screen"
-													onToggled: pwrCard.toggleMenu("screen")
-												}
+												QsDropHeader { label: "Screen Off"; value: root.pwrMinLabel(pwrCard.cfg.screenOffMin); expanded: pwrCard.openMenu === "screen"; onToggled: pwrCard.toggleMenu("screen") }
 												QsChipBar {
 													visible: pwrCard.openMenu === "screen"
 													options: pwrCard.openMenu === "screen" ? [{ "v": 2, "l": "2m" }, { "v": 5, "l": "5m" }, { "v": 10, "l": "10m" }, { "v": 15, "l": "15m" }, { "v": 30, "l": "30m" }, { "v": 0, "l": "Off" }] : []
 													currentVal: pwrCard.cfg.screenOffMin; numericMatch: true
 													onPicked: val => { root.updatePowerSetting(pwrCard.srcKey, "screenOffMin", val, false, true); root.expandedPwrMenu = "" }
 												}
-												QsDropHeader {
-													label: "Auto Sleep"; value: root.pwrSleepSummary(pwrCard.cfg)
-													expanded: pwrCard.openMenu === "sleep"
-													onToggled: pwrCard.toggleMenu("sleep")
-												}
+												QsDropHeader { label: "Auto Sleep"; value: root.pwrSleepSummary(pwrCard.cfg); expanded: pwrCard.openMenu === "sleep"; onToggled: pwrCard.toggleMenu("sleep") }
 												QsOptList {
 													visible: pwrCard.openMenu === "sleep"; currentVal: pwrCard.cfg.sleepAction
 													options: pwrCard.openMenu === "sleep" ? (root.canHibernate ? ["suspend", "hibernate", "suspend-then-hibernate", "none"] : ["suspend", "none"]).map(a => ({ "v": a, "l": root.pwrActionLabel(a, false) })) : []
@@ -2375,11 +2415,7 @@ ShellRoot {
 													currentVal: pwrCard.cfg.sleepMin; numericMatch: true
 													onPicked: val => { root.updatePowerSetting(pwrCard.srcKey, "sleepMin", val, false, true); root.expandedPwrMenu = "" }
 												}
-												QsDropHeader {
-													visible: root.hasBattery; label: "Lid Close"; value: root.pwrActionLabel(pwrCard.cfg.lid, false)
-													expanded: pwrCard.openMenu === "lid"
-													onToggled: pwrCard.toggleMenu("lid")
-												}
+												QsDropHeader { visible: root.hasBattery; label: "Lid Close"; value: root.pwrActionLabel(pwrCard.cfg.lid, false); expanded: pwrCard.openMenu === "lid"; onToggled: pwrCard.toggleMenu("lid") }
 												QsOptList {
 													visible: root.hasBattery && pwrCard.openMenu === "lid"; currentVal: pwrCard.cfg.lid
 													options: (root.hasBattery && pwrCard.openMenu === "lid") ? (root.canHibernate ? ["suspend", "hibernate", "suspend-then-hibernate", "lock", "ignore"] : ["suspend", "lock", "ignore"]).map(a => ({ "v": a, "l": root.pwrActionLabel(a, false) })) : []
@@ -2511,17 +2547,15 @@ ShellRoot {
 									}
 									QsCard {
 										visible: wirelessCol.hasHw && wirelessCol.savedList.length > 0; implicitHeight: savedCol.implicitHeight + 14
-										hovered: savedHdrMouse.containsMouse
+										hovered: savedDropHdr.hovered
 										ColumnLayout {
 											id: savedCol; anchors { top: parent.top; left: parent.left; right: parent.right; margins: 7 } spacing: 6
-											Item {
-												Layout.fillWidth: true; implicitHeight: 24
-												RowLayout {
-													anchors { fill: parent; leftMargin: 4; rightMargin: 4 }
-													QsText { text: wirelessCol.isNet ? "Saved Networks" : "Paired Devices"; color: savedHdrMouse.containsMouse ? root.fg : root.color8; font.pixelSize: 11; font.bold: true; Layout.fillWidth: true }
-													RowLayout { spacing: 6; QsText { text: wirelessCol.savedList.length + " saved"; font.pixelSize: 11; font.bold: true } QsText { text: root.showSavedList ? "󰅃" : "󰅀"; color: root.color4; font.pixelSize: 13 } }
-												}
-												MouseArea { id: savedHdrMouse; anchors.fill: parent; hoverEnabled: true; onClicked: root.showSavedList = !root.showSavedList }
+											QsDropHeader {
+												id: savedDropHdr
+												label: wirelessCol.isNet ? "Saved Networks" : "Paired Devices"
+												value: wirelessCol.savedList.length + " saved"
+												expanded: root.showSavedList
+												onToggled: root.showSavedList = !root.showSavedList
 											}
 											ColumnLayout {
 												visible: root.showSavedList; Layout.fillWidth: true; spacing: 4
