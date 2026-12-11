@@ -191,8 +191,9 @@ elif [[ "${1:-}" == "--idle" ]]; then
 			esac
 			printf '\nlistener {\n\ttimeout = %d\n\ton-timeout = %s\n}\n' "$sleep_sec" "$sleep_cmd"
 		fi
-	} > "$idle_tmp" && mv -f "$idle_tmp" "$idle_conf"
-
+	} > "$idle_tmp"
+	
+	if cmp -s "$idle_tmp" "$idle_conf" 2>/dev/null; then rm -f "$idle_tmp"; pgrep -u "$UID" -x hypridle >/dev/null && exit 0; else mv -f "$idle_tmp" "$idle_conf"; fi
 	pkill -u "$UID" -x hypridle 2>/dev/null || true
 	if [[ -n "${WAYLAND_DISPLAY:-}" ]] && command -v hypridle >/dev/null 2>&1; then
 		if command -v setsid >/dev/null 2>&1; then
