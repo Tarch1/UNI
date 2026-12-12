@@ -620,7 +620,7 @@ ServiceSetup () {
 	if [[ "$IS_LAPTOP" -eq 1 && ! ( "$os_l" == "arch" && "$DE" =~ ^(KDE|GNOME|COSMIC)$ ) ]]; then
 		mkdir -p /mnt/etc/tlp.d
 		local bat_pp="low-power"
-		if [[ -r /sys/firmware/acpi/platform_profile_choices ]]; then
+		if [[ "${INSTALL_MODE:-host}" == "host" && -r /sys/firmware/acpi/platform_profile_choices ]]; then
 			for _pp in quiet low-power cool; do
 				if grep -qw "$_pp" /sys/firmware/acpi/platform_profile_choices; then bat_pp="$_pp"; break; fi
 			done
