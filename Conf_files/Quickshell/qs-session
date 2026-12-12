@@ -54,21 +54,6 @@ elif [[ "${1:-}" == "--power" ]]; then
 	[[ "$bat_lid" =~ ^(suspend|hibernate|suspend-then-hibernate|lock|ignore|none)$ ]] || exit 1
 	[[ "$ac_lid" =~ ^(suspend|hibernate|suspend-then-hibernate|lock|ignore|none)$ ]] || exit 1
 
-	tlp_prof_for() {
-		case "$1" in
-			quiet)       printf 'quiet low-power cool' ;;
-			performance) printf 'performance' ;;
-			*)           printf 'balanced' ;;
-		esac
-	}
-	epp_for() {
-		case "$1:$2" in
-			quiet:*)       printf 'power' ;;
-			performance:*) printf 'performance' ;;
-			balanced:bat)  printf 'balance_power' ;;
-			*)             printf 'balance_performance' ;;
-		esac
-	}
 	pick_choice() {
 		local avail="$1"; shift
 		local c
