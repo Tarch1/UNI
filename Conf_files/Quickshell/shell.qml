@@ -1786,13 +1786,16 @@ ShellRoot {
 				anchors.right: true
 				margins.top: 8 - islandWin.pad
 				margins.right: Math.max(0, Math.min(islandWin.scrW - implicitWidth, Math.round((islandWin.scrW + centerPill.width) / 2) + 10 - islandWin.pad))
-				implicitWidth: Math.max(40, leftPill.surfW) + islandWin.pad * 2
-				implicitHeight: Math.max(40, leftPill.surfH) + islandWin.pad * 2
+				property real animW: leftPill.targetW
+				property real animH: leftPill.targetH
+				Behavior on animW { NumberAnimation { duration: root.animMs; easing.type: root.cfgIslandEasing } }
+				Behavior on animH { NumberAnimation { duration: root.animMs; easing.type: root.cfgIslandEasing } }
+				implicitWidth: Math.max(40, Math.round(animW)) + islandWin.pad * 2
+				implicitHeight: Math.max(40, Math.round(animH)) + islandWin.pad * 2
 
-				Timer { id: leftSurfShrinkTimer; interval: root.animMs + 30; repeat: false; onTriggered: { leftPill.surfW = leftPill.targetW; leftPill.surfH = leftPill.targetH } }
 				QsShadow { target: leftPill; targetRadius: leftPill.radius }
 				Rectangle {
-					id: leftPill; anchors { top: parent.top; topMargin: islandWin.pad; right: parent.right; rightMargin: islandWin.pad }
+					id: leftPill; anchors { fill: parent; margins: islandWin.pad }
 					property bool hoverLatched: false
 					property bool hasMedia: root.activePlayer !== null
 					property bool showWsStrip: root.wsExpanded || (!hasMedia && hoverLatched)
@@ -1801,21 +1804,8 @@ ShellRoot {
 					property int wsStripW: Math.max(40, workspacesModel.count * 26 + Math.max(0, workspacesModel.count - 1) * 6 + 16)
 					property int targetW: showMediaCard ? 330 : (showWsStrip ? wsStripW : 40)
 					property int targetH: showMediaCard ? 150 : 40
-					property int surfW: 40; property int surfH: 40
-					function syncSurface() {
-						if (root.animMs <= 0) { leftSurfShrinkTimer.stop(); surfW = targetW; surfH = targetH; return }
-						if (targetW > surfW) surfW = targetW
-						if (targetH > surfH) surfH = targetH
-						if (targetW < surfW || targetH < surfH) leftSurfShrinkTimer.restart()
-						else leftSurfShrinkTimer.stop()
-					}
-					onTargetWChanged: syncSurface()
-					onTargetHChanged: syncSurface()
 					onShowMediaCardChanged: root.mediaCardOpen = showMediaCard
-					Component.onCompleted: syncSurface()
-					width: targetW; height: targetH; radius: 20
-					Behavior on width { NumberAnimation { duration: root.animMs; easing.type: root.cfgIslandEasing } }
-					Behavior on height { NumberAnimation { duration: root.animMs; easing.type: root.cfgIslandEasing } }
+					radius: 20
 					color: root.withAlpha(root.bg, root.panelAlpha)
 					border.width: showMediaCard ? 2 : (showMediaCompact ? 0 : 1)
 					border.color: (showMediaCard || hoverLatched) ? root.color4 : root.withAlpha(root.color4, 0.6)
@@ -1827,21 +1817,21 @@ ShellRoot {
 
 					QsText {
 						anchors { right: parent.right; verticalCenter: parent.verticalCenter } width: 40; horizontalAlignment: Text.AlignHCenter
-						opacity: (!leftPill.showWsStrip && !leftPill.hasMedia) ? 1.0 : 0.0; visible: opacity > 0.01
-						Behavior on opacity { NumberAnimation { duration: Math.round(root.animMs * 0.7) } }
+						opacity: (!leftPill.showWsStrip && !leftPill.hasMedia && leftPill.width <= 46) ? 1.0 : 0.0; visible: opacity > 0.01
+						Behavior on opacity { NumberAnimation { duration: Math.round(root.animMs * 0.35) } }
 						text: root.lastActiveWs.toString(); color: root.color4; font.pixelSize: 14; font.bold: true
 					}
 					Item {
 						anchors { top: parent.top; right: parent.right } width: 40; height: 40
-						opacity: leftPill.showMediaCompact ? 1.0 : 0.0; visible: opacity > 0.01
-						Behavior on opacity { NumberAnimation { duration: Math.round(root.animMs * 0.7) } }
+						opacity: (leftPill.showMediaCompact && leftPill.width <= 46 && leftPill.height <= 46) ? 1.0 : 0.0; visible: opacity > 0.01
+						Behavior on opacity { NumberAnimation { duration: Math.round(root.animMs * 0.35) } }
 						QsRing { anchors.fill: parent; pct: root.mediaProg; strokeCol: root.color4 }
 						QsAlbumArt { anchors.centerIn: parent; boxSize: 26; radius: 13; iconSize: 13 }
 					}
 					RowLayout {
 						id: wsRow; anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter } spacing: 6
-						opacity: leftPill.showWsStrip ? 1.0 : 0.0; visible: opacity > 0.01
-						Behavior on opacity { NumberAnimation { duration: root.animMs; easing.type: Easing.OutQuad } }
+						opacity: (leftPill.showWsStrip && leftPill.width >= leftPill.wsStripW - 14) ? 1.0 : 0.0; visible: opacity > 0.01
+						Behavior on opacity { NumberAnimation { duration: Math.round(root.animMs * 0.5); easing.type: Easing.OutQuad } }
 						Repeater {
 							model: workspacesModel
 							Rectangle {
@@ -1859,8 +1849,8 @@ ShellRoot {
 					}
 					ColumnLayout {
 						anchors { top: parent.top; right: parent.right; margins: 10 } width: 310; height: 130; spacing: 8
-						opacity: leftPill.showMediaCard ? 1.0 : 0.0; visible: opacity > 0.01; enabled: leftPill.showMediaCard
-						Behavior on opacity { NumberAnimation { duration: root.animMs; easing.type: Easing.OutQuad } }
+						opacity: (leftPill.showMediaCard && leftPill.height >= 120) ? 1.0 : 0.0; visible: opacity > 0.01; enabled: leftPill.showMediaCard
+						Behavior on opacity { NumberAnimation { duration: Math.round(root.animMs * 0.6); easing.type: Easing.OutQuad } }
 						RowLayout {
 							Layout.fillWidth: true; spacing: 10
 							QsAlbumArt { boxSize: 64; radius: 12; iconSize: 26 }
@@ -1892,12 +1882,12 @@ ShellRoot {
 				WlrLayershell.layer: islandWin.panelExpanded ? WlrLayer.Overlay : WlrLayer.Top; WlrLayershell.namespace: "waybar"
 				WlrLayershell.keyboardFocus: ((root.centerMode === "launcher" || root.hasTextPrompt) && islandWin.isFocusTarget) ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 				margins.top: 8 - islandWin.pad
-				implicitWidth: Math.max(40, Math.round(centerPill.width)) + islandWin.pad * 2
-				implicitHeight: Math.max(40, Math.round(centerPill.height)) + islandWin.pad * 2
+				implicitWidth: Math.max(40, Math.round(centerPill.targetW)) + islandWin.pad * 2
+				implicitHeight: Math.max(40, Math.round(centerPill.targetH)) + islandWin.pad * 2
 
 				QsShadow { target: centerPill; targetRadius: centerPill.radius }
 				Rectangle {
-					id: centerPill; anchors { top: parent.top; topMargin: islandWin.pad; horizontalCenter: parent.horizontalCenter }
+					id: centerPill; anchors { fill: parent; margins: islandWin.pad }
 					property bool hoverPreviewReady: false
 					property bool isHoverPreview: hoverPreviewReady && root.centerMode === "none"
 					property bool isCalOpen: islandWin.isFocusTarget && root.centerMode === "calendar"
@@ -1911,8 +1901,8 @@ ShellRoot {
 						if (expandedKey === "" || root.animMs <= 0) { panelAnimWrap.panelOffsetY = 0; panelAnimWrap.panelOpacity = 1.0; return }
 						panelOpenAnim.restart()
 					}
-					width: expandedKey !== "" ? 380 : (compactClockRow.implicitWidth + 28)
-					height: (isLauncherOpen || isOverviewOpen) ? 392 : (expandedKey !== "" ? Math.max(40, panelLoader.item ? panelLoader.item.contentH : 40) : 40)
+					property real targetW: expandedKey !== "" ? 380 : (compactClockRow.implicitWidth + 28)
+					property real targetH: (isLauncherOpen || isOverviewOpen) ? 392 : (expandedKey !== "" ? Math.max(40, panelLoader.item ? panelLoader.item.contentH : 40) : 40)
 					radius: 20; color: root.withAlpha(root.bg, root.panelAlpha); clip: true
 					border.width: (isCalOpen || isSysOpen || isLauncherOpen || isOverviewOpen) ? 2 : (isHoverPreview || centerHover.hovered ? 1.5 : 1)
 					border.color: (isCalOpen || isSysOpen || isLauncherOpen || isOverviewOpen || isHoverPreview || centerHover.hovered) ? root.color4 : root.withAlpha(root.color4, 0.6)
