@@ -32,7 +32,7 @@ ShellRoot {
 	property real cfgGlassOpacity: 0.58
 	property real cfgSolidOpacity: 0.96
 	property bool cfgLockKeepAnimated: true
-	property int cfgLockBlurMax: 48
+	property int cfgLockBlurMax: 32
 	property bool cfgPauseOnFullscreen: true
 	property bool cfgPauseOnScreenOff: true
 	property int cfgBarAutoCloseMs: 2000
@@ -66,15 +66,17 @@ ShellRoot {
 	component QsRing: Canvas {
 		id: ringRoot
 		property real pct: 0
+		property real _lastPct: -1
 		property color strokeCol: root.color4
 		property color trackCol: root.subtleFillHover
-		onPctChanged: { if (visible) requestPaint() }
+		onPctChanged: { if (visible && (pct <= 0 || pct >= 1 || Math.abs(pct - _lastPct) >= 0.005)) requestPaint() }
 		onStrokeColChanged: { if (visible) requestPaint() }
 		onTrackColChanged: { if (visible) requestPaint() }
 		onWidthChanged: { if (visible) requestPaint() }
 		onHeightChanged: { if (visible) requestPaint() }
 		onVisibleChanged: { if (visible) requestPaint() }
 		onPaint: {
+			_lastPct = pct
 			var ctx = getContext("2d"); ctx.reset()
 			var cx = width / 2, cy = height / 2, r = Math.max(1, Math.min(width, height) / 2 - 3)
 			ctx.lineWidth = 2.6; ctx.lineCap = "round"
@@ -518,7 +520,7 @@ ShellRoot {
 	property string centerMode: "none"; property string sysSubmenu: ""; property string calSubmenu: ""
 	property bool screenLocked: isInitialLogin; property bool wsExpanded: false
 	property int lastActiveWs: 1; property string lastWsSignature: ""
-	property var niriWorkspaces: []; property var niriWindows: []
+	property var niriWorkspaces: []; property var niriWindows: []; property bool niriStreamSynced: false
 	property real mediaProg: 0.0; property bool mediaCardOpen: false; property var overviewWindows: []
 	property string searchQuery: ""; property int selectedAppIndex: 0
 	property var filteredApps: {
@@ -584,7 +586,9 @@ ShellRoot {
 	property var cpuHistory: []; property var tempHistory: []; property var ramHistory: []
 	property string diskRootInfo: "0 / 0 GiB"; property int diskRootPct: 0; property string diskSecInfo: "Not mounted"
 	property string kernelVer: "Linux"; property string uptimeStr: "0m"
-	property var workspacesList: [{ "idx": 1, "active": true, "occupied": true }]; property var popupNotifications: []
+	ListModel { id: workspacesModel }
+	property bool wsPillHovered: false
+	property var popupNotifications: []
 
 	property var usersList: [currentSessionUser]; property int selectedUserIdx: 0
 	property string selectedUser: (usersList.length > 0 && selectedUserIdx >= 0 && selectedUserIdx < usersList.length) ? usersList[selectedUserIdx] : currentSessionUser
@@ -613,7 +617,7 @@ ShellRoot {
 	}
 	function isVideoPath(p) { let s = String(p || "").toLowerCase(); return s.endsWith(".webm") || s.endsWith(".mp4") }
 	function matchAudioDev(d, re) { return d ? re.test(((d.name || "") + " " + (d.description || "") + " " + (d.nickname || "")).toLowerCase()) : false }
-	function calcMaxTex(scr, dpr, blur) { return blur ? 960 : Math.max(1920, Math.round(Math.max(scr.width, scr.height) * Math.max(1, dpr))) }
+	function calcMaxTex(scr, dpr, blur) { return blur ? 640 : Math.max(1920, Math.round(Math.max(scr.width, scr.height) * Math.max(1, dpr))) }
 	function fmtMode(m) { return String(m || "").replace("@", " @ ").replace(/(\.\d*?[1-9])0+$/, "$1").replace(/\.0+$/, "") + " Hz" }
 	function pushHist(arr, val, maxLen) { let a = arr ? arr.slice() : []; a.push(val); if (a.length > (maxLen || 30)) a.shift(); return a }
 	function parseList(raw, minCols, fn) {
@@ -654,7 +658,16 @@ ShellRoot {
 		if (!list || list.length === 0) return
 		list.sort((a, b) => a.idx - b.idx)
 		let sig = list.map(w => w.idx + ":" + (w.active ? "1" : "0") + ":" + (w.occupied ? "1" : "0")).join(" ")
-		workspacesList = list
+		if (sig === lastWsSignature && workspacesModel.count === list.length) { lastActiveWs = cur; return }
+		for (let i = 0; i < list.length; i++) {
+			let w = list[i]
+			if (i < workspacesModel.count) {
+				if (workspacesModel.get(i).idx !== w.idx) workspacesModel.setProperty(i, "idx", w.idx)
+				if (workspacesModel.get(i).active !== w.active) workspacesModel.setProperty(i, "active", w.active)
+				if (workspacesModel.get(i).occupied !== w.occupied) workspacesModel.setProperty(i, "occupied", w.occupied)
+			} else workspacesModel.append(w)
+		}
+		while (workspacesModel.count > list.length) workspacesModel.remove(workspacesModel.count - 1)
 		if (lastWsSignature !== "" && sig !== lastWsSignature) { lastActiveWs = cur; wsExpanded = true; wsCollapseTimer.restart() }
 		else lastActiveWs = cur
 		lastWsSignature = sig
@@ -752,7 +765,7 @@ ShellRoot {
 	}
 	function pollCurrentView() {
 		if (centerMode === "overview") {
-			if (niriSocket !== "" && niriWindows.length > 0) syncNiriWindows()
+			if (niriSocket !== "" && niriStreamSynced) syncNiriWindows()
 			else overviewPoll.running = true
 		} else if (centerMode === "system") {
 			if (sysSubmenu === "") sysPoll.running = true
@@ -768,7 +781,7 @@ ShellRoot {
 		else if (mode === "calendar" || mode === "none") { let d = new Date(); if (mode === "calendar" || calMonth !== d.getMonth() || calYear !== d.getFullYear()) { calMonth = d.getMonth(); calYear = d.getFullYear(); selectedDateIso = todayIso; updateCalendar() } }
 		centerMode = mode
 		if (mode === "overview") pollCurrentView()
-		else if (mode === "system") { sysPoll.running = true; requestSubPoll("prefetch") }
+		else if (mode === "system") { sysPoll.running = true }
 	}
 	function openSubmenu(sub) { clearSubState(); sysSubmenu = sub; if (sub !== "") pollCurrentView() }
 	function triggerOsd(mode) { if (!audioReady && mode !== "brightness") return; osdMode = mode; osdTimer.restart() }
@@ -965,6 +978,7 @@ ShellRoot {
 	onMediaCardOpenChanged: { if (mediaCardOpen) syncMediaProg() }
 	onTodayIsoChanged: { if (centerMode === "calendar") updateCalendar() }
 	Component.onCompleted: {
+		if (workspacesModel.count === 0) workspacesModel.append({ "idx": 1, "active": true, "occupied": true })
 		updateCalendar()
 		if (hasBattery && batHistory.length === 0) batHistory = [batPct]
 		initPoll.running = true
@@ -1047,7 +1061,7 @@ ShellRoot {
 	Timer { id: pwrInitTimer; interval: 1200; running: true; repeat: false; onTriggered: { root.pwrLoaded = true; root.applyIdleProfile() } }
 	Timer { id: pwrSwitchTimer; interval: 400; repeat: false; onTriggered: { root.applyIdleProfile(); root.applySystemPower() } }
 	Timer { id: osdTimer; interval: root.cfgBarAutoCloseMs; onTriggered: root.osdMode = "volume" }
-	Timer { id: wsCollapseTimer; interval: root.cfgBarAutoCloseMs; onTriggered: root.wsExpanded = false }
+	Timer { id: wsCollapseTimer; interval: root.cfgBarAutoCloseMs; onTriggered: { if (root.wsPillHovered) restart(); else root.wsExpanded = false } }
 	Timer { id: autoCloseTimer; interval: root.cfgBarAutoCloseMs; onTriggered: { if ((root.centerMode === "calendar" || root.centerMode === "system") && !root.hasTextPrompt) root.setPanel("none") } }
 	Timer { id: popupTimer; interval: 5000; onTriggered: root.popupNotifications = [] }
 	Timer { id: hyprDebounce; interval: 45; repeat: false; onTriggered: hyprPoll.running = true }
@@ -1058,7 +1072,7 @@ ShellRoot {
 	Timer { id: nightLightApplyTimer; interval: 80; repeat: false; onTriggered: root.applyNightLight() }
 	Timer { id: displayPollTimer; interval: 800; repeat: false; onTriggered: { if (root.sysSubmenu === "display") root.requestSubPoll("display") } }
 	Timer { id: deferPollTimer; interval: 55; repeat: false; onTriggered: root.pollCurrentView() }
-	Timer { interval: 1500; running: root.centerMode === "system" && root.sysSubmenu === "cpu" && !root.screenLocked && !root.isMonitorDpmsOff; repeat: true; onTriggered: statPoll.running = true }
+	Timer { interval: 2000; running: root.centerMode === "system" && root.sysSubmenu === "cpu" && !root.screenLocked && !root.isMonitorDpmsOff; repeat: true; onTriggered: statPoll.running = true }
 	Timer { interval: 120000; running: root.hasBattery; repeat: true; onTriggered: root.batHistory = root.pushHist(root.batHistory, root.batPct, 720) }
 	Timer { id: weatherTimeout; interval: 10000; repeat: false; onTriggered: root.weatherLoading = false }
 	Timer { interval: 1500; running: true; repeat: false; onTriggered: { root.fetchWeather(""); sysPoll.running = true } }
@@ -1122,7 +1136,7 @@ ShellRoot {
 							for (let i = 0; i < root.niriWorkspaces.length; i++) if (root.niriWorkspaces[i].id === wid) { root.niriWorkspaces[i].active_window_id = aid; break }
 							root.syncNiriWorkspaces()
 						} else if (ev.WindowsChanged && Array.isArray(ev.WindowsChanged.windows)) {
-							root.niriWindows = ev.WindowsChanged.windows
+							root.niriWindows = ev.WindowsChanged.windows; root.niriStreamSynced = true
 							if (root.centerMode === "overview") root.syncNiriWindows()
 							if (root.animWallpapers) fsDebounce.restart()
 						} else if (ev.WindowOpenedOrChanged && ev.WindowOpenedOrChanged.window) {
@@ -1493,7 +1507,7 @@ ShellRoot {
 			WlrLayershell.layer: WlrLayer.Background; WlrLayershell.namespace: "wallpaper-backdrop"; color: root.bg
 			property int maxTex: root.calcMaxTex(screen, devicePixelRatio, root.blurActive)
 			Image { id: backdropWall; anchors.fill: parent; clip: true; source: root.staticWallSource; sourceSize: Qt.size(backdropWin.maxTex, backdropWin.maxTex); fillMode: Image.PreserveAspectCrop; asynchronous: true; cache: true; visible: !root.blurActive }
-			MultiEffect { anchors.fill: parent; source: backdropWall; visible: root.blurActive && root.staticWallSource !== ""; blurEnabled: visible; blurMax: 48; blur: 1.0 }
+			MultiEffect { anchors.fill: parent; source: backdropWall; visible: root.blurActive && root.staticWallSource !== ""; blurEnabled: visible; blurMax: 32; blur: 0.85; autoPaddingEnabled: false }
 			Rectangle { anchors.fill: parent; color: Qt.rgba(0, 0, 0, 0.35) }
 		}
 	}
@@ -1771,10 +1785,11 @@ ShellRoot {
 				WlrLayershell.layer: WlrLayer.Top; WlrLayershell.namespace: "waybar"
 				anchors.right: true
 				margins.top: 8 - islandWin.pad
-				margins.right: Math.max(0, Math.min(islandWin.scrW - Math.round(leftPill.width) - islandWin.pad * 2, Math.round((islandWin.scrW + centerPill.width) / 2) + 10 - islandWin.pad))
-				implicitWidth: Math.max(40, Math.round(leftPill.width)) + islandWin.pad * 2
-				implicitHeight: Math.max(40, Math.round(leftPill.height)) + islandWin.pad * 2
+				margins.right: Math.max(0, Math.min(islandWin.scrW - implicitWidth, Math.round((islandWin.scrW + centerPill.width) / 2) + 10 - islandWin.pad))
+				implicitWidth: Math.max(40, leftPill.surfW) + islandWin.pad * 2
+				implicitHeight: Math.max(40, leftPill.surfH) + islandWin.pad * 2
 
+				Timer { id: leftSurfShrinkTimer; interval: root.animMs + 30; repeat: false; onTriggered: { leftPill.surfW = leftPill.targetW; leftPill.surfH = leftPill.targetH } }
 				QsShadow { target: leftPill; targetRadius: leftPill.radius }
 				Rectangle {
 					id: leftPill; anchors { top: parent.top; topMargin: islandWin.pad; right: parent.right; rightMargin: islandWin.pad }
@@ -1783,37 +1798,68 @@ ShellRoot {
 					property bool showWsStrip: root.wsExpanded || (!hasMedia && hoverLatched)
 					property bool showMediaCard: hasMedia && !root.wsExpanded && hoverLatched
 					property bool showMediaCompact: hasMedia && !root.wsExpanded && !hoverLatched
-					property int wsStripW: Math.max(40, root.workspacesList.length * 26 + Math.max(0, root.workspacesList.length - 1) * 6 + 16)
+					property int wsStripW: Math.max(40, workspacesModel.count * 26 + Math.max(0, workspacesModel.count - 1) * 6 + 16)
+					property int targetW: showMediaCard ? 330 : (showWsStrip ? wsStripW : 40)
+					property int targetH: showMediaCard ? 150 : 40
+					property int surfW: 40; property int surfH: 40
+					function syncSurface() {
+						if (root.animMs <= 0) { leftSurfShrinkTimer.stop(); surfW = targetW; surfH = targetH; return }
+						if (targetW > surfW) surfW = targetW
+						if (targetH > surfH) surfH = targetH
+						if (targetW < surfW || targetH < surfH) leftSurfShrinkTimer.restart()
+						else leftSurfShrinkTimer.stop()
+					}
+					onTargetWChanged: syncSurface()
+					onTargetHChanged: syncSurface()
 					onShowMediaCardChanged: root.mediaCardOpen = showMediaCard
-					width: showMediaCard ? 330 : (showWsStrip ? wsStripW : 40); height: showMediaCard ? 150 : 40; radius: 20
-					color: root.withAlpha(root.bg, root.panelAlpha); border.width: showMediaCard ? 2 : (showMediaCompact ? 0 : (hoverLatched ? 1.5 : 1)); border.color: (showMediaCard || hoverLatched) ? root.color4 : root.withAlpha(root.color4, 0.6); clip: true
-					HoverHandler { id: leftHover; onHoveredChanged: { if (hovered) { leftHideTimer.stop(); leftPill.hoverLatched = true } else leftHideTimer.restart() } }
+					Component.onCompleted: syncSurface()
+					width: targetW; height: targetH; radius: 20
+					Behavior on width { NumberAnimation { duration: root.animMs; easing.type: root.cfgIslandEasing } }
+					Behavior on height { NumberAnimation { duration: root.animMs; easing.type: root.cfgIslandEasing } }
+					color: root.withAlpha(root.bg, root.panelAlpha)
+					border.width: showMediaCard ? 2 : (showMediaCompact ? 0 : 1)
+					border.color: (showMediaCard || hoverLatched) ? root.color4 : root.withAlpha(root.color4, 0.6)
+					Behavior on border.color { ColorAnimation { duration: root.hoverMs } }
+					clip: true
+
+					HoverHandler { id: leftHover; onHoveredChanged: { root.wsPillHovered = hovered; if (hovered) { leftHideTimer.stop(); leftPill.hoverLatched = true } else leftHideTimer.restart() } }
 					MouseArea { anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton; onWheel: wheel => { root.wsExpanded = true; wsCollapseTimer.restart(); root.focusWorkspace(Math.max(1, root.lastActiveWs + (wheel.angleDelta.y > 0 ? -1 : 1))) } }
-					QsText { anchors.centerIn: parent; visible: !leftPill.showWsStrip && !leftPill.hasMedia; text: root.lastActiveWs.toString(); color: root.color4; font.pixelSize: 14; font.bold: true }
+
+					QsText {
+						anchors { right: parent.right; verticalCenter: parent.verticalCenter } width: 40; horizontalAlignment: Text.AlignHCenter
+						opacity: (!leftPill.showWsStrip && !leftPill.hasMedia) ? 1.0 : 0.0; visible: opacity > 0.01
+						Behavior on opacity { NumberAnimation { duration: Math.round(root.animMs * 0.7) } }
+						text: root.lastActiveWs.toString(); color: root.color4; font.pixelSize: 14; font.bold: true
+					}
 					Item {
-						anchors.fill: parent; visible: leftPill.showMediaCompact
+						anchors { top: parent.top; right: parent.right } width: 40; height: 40
+						opacity: leftPill.showMediaCompact ? 1.0 : 0.0; visible: opacity > 0.01
+						Behavior on opacity { NumberAnimation { duration: Math.round(root.animMs * 0.7) } }
 						QsRing { anchors.fill: parent; pct: root.mediaProg; strokeCol: root.color4 }
 						QsAlbumArt { anchors.centerIn: parent; boxSize: 26; radius: 13; iconSize: 13 }
 					}
 					RowLayout {
-						id: wsRow; anchors.centerIn: parent; visible: leftPill.showWsStrip; spacing: 6
+						id: wsRow; anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter } spacing: 6
+						opacity: leftPill.showWsStrip ? 1.0 : 0.0; visible: opacity > 0.01
+						Behavior on opacity { NumberAnimation { duration: root.animMs; easing.type: Easing.OutQuad } }
 						Repeater {
-							model: leftPill.showWsStrip ? root.workspacesList : []
+							model: workspacesModel
 							Rectangle {
-								required property var modelData
-								property color wsAccent: modelData.occupied ? root.color2 : root.color4
+								id: wsBtn
+								required property int idx; required property bool active; required property bool occupied
+								property color wsAccent: occupied ? root.color2 : root.color4
 								implicitWidth: 26; implicitHeight: 26; radius: 8
-								color: modelData.active ? root.color4 : (wsMouse.containsMouse ? wsAccent : (modelData.occupied ? root.withAlpha(root.color2, 0.25) : root.subtleFill))
-								border.width: modelData.occupied && !modelData.active ? 1 : 0; border.color: root.color2
+								color: active ? root.color4 : (wsMouse.containsMouse ? wsAccent : (occupied ? root.withAlpha(root.color2, 0.25) : root.subtleFill))
+								border.width: occupied && !active ? 1 : 0; border.color: root.color2
 								Behavior on color { ColorAnimation { duration: root.hoverMs } }
-								QsText { anchors.centerIn: parent; text: modelData.idx.toString(); color: (modelData.active || wsMouse.containsMouse) ? root.bg : (modelData.occupied ? root.color2 : root.color8); font.bold: true; Behavior on color { ColorAnimation { duration: root.hoverMs } } }
-								MouseArea { id: wsMouse; anchors.fill: parent; hoverEnabled: true; onClicked: root.focusWorkspace(modelData.idx) }
+								QsText { anchors.centerIn: parent; text: wsBtn.idx.toString(); color: (wsBtn.active || wsMouse.containsMouse) ? root.bg : (wsBtn.occupied ? root.color2 : root.color8); font.bold: true; Behavior on color { ColorAnimation { duration: root.hoverMs } } }
+								MouseArea { id: wsMouse; anchors.fill: parent; enabled: leftPill.showWsStrip; hoverEnabled: enabled; onClicked: root.focusWorkspace(wsBtn.idx) }
 							}
 						}
 					}
 					ColumnLayout {
-						anchors.fill: parent; anchors.margins: 10; visible: leftPill.showMediaCard; spacing: 8
-						opacity: leftPill.showMediaCard ? 1.0 : 0.0
+						anchors { top: parent.top; right: parent.right; margins: 10 } width: 310; height: 130; spacing: 8
+						opacity: leftPill.showMediaCard ? 1.0 : 0.0; visible: opacity > 0.01; enabled: leftPill.showMediaCard
 						Behavior on opacity { NumberAnimation { duration: root.animMs; easing.type: Easing.OutQuad } }
 						RowLayout {
 							Layout.fillWidth: true; spacing: 10
@@ -2729,7 +2775,7 @@ ShellRoot {
 					HoverHandler { onPointChanged: { if (root.isMonitorDpmsOff) root.isMonitorDpmsOff = false } }
 
 					Image { id: lockWall; anchors.fill: parent; clip: true; source: root.staticWallSource; sourceSize: Qt.size(lockBody.lockTex, lockBody.lockTex); fillMode: Image.PreserveAspectCrop; asynchronous: true; cache: true; visible: root.showLiveLockWall || !root.blurActive || root.cfgLockBlurMax <= 0 }
-					MultiEffect { anchors.fill: parent; source: lockWall; visible: !root.showLiveLockWall && root.blurActive && root.cfgLockBlurMax > 0 && root.staticWallSource !== ""; blurEnabled: visible; blurMax: root.cfgLockBlurMax; blur: 1.0 }
+					MultiEffect { anchors.fill: parent; source: lockWall; visible: !root.showLiveLockWall && root.blurActive && root.cfgLockBlurMax > 0 && root.staticWallSource !== ""; blurEnabled: visible; blurMax: root.cfgLockBlurMax; blur: 0.85; autoPaddingEnabled: false }
 					Loader { anchors.fill: parent; active: root.showLiveLockWall && root.wallpaperPath !== "" && !root.isMonitorDpmsOff; sourceComponent: QsWallMedia { anchors.fill: parent; activeVideo: root.isVideoFile; activeGif: root.isAnimatedGif; mediaPath: root.wallpaperPath } }
 					Rectangle { anchors.fill: parent; color: Qt.rgba(0, 0, 0, 0.38) }
 					MouseArea { anchors.fill: parent; onClicked: { root.isMonitorDpmsOff = false; root.lockPromptActive = true; if (!pwLockInput.activeFocus) pwLockInput.forceActiveFocus() } }
