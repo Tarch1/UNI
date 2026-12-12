@@ -625,7 +625,7 @@ ServiceSetup () {
 				if grep -qw "$_pp" /sys/firmware/acpi/platform_profile_choices; then bat_pp="$_pp"; break; fi
 			done
 		fi
-		printf 'RUNTIME_PM_ON_AC=auto\nRUNTIME_PM_ON_BAT=auto\nSOUND_POWER_SAVE_ON_AC=1\nSOUND_POWER_SAVE_ON_BAT=1\nPLATFORM_PROFILE_ON_AC="balanced"\nPLATFORM_PROFILE_ON_BAT="%s"\n' "$bat_pp" > /mnt/etc/tlp.d/10-gpu-pm.conf
+		printf 'RUNTIME_PM_ON_AC=auto\nRUNTIME_PM_ON_BAT=auto\nSOUND_POWER_SAVE_ON_AC=1\nSOUND_POWER_SAVE_ON_BAT=1\nPCIE_ASPM_ON_AC=default\nPCIE_ASPM_ON_BAT=powersupersave\nWIFI_PWR_ON_AC=off\nWIFI_PWR_ON_BAT=on\nPLATFORM_PROFILE_ON_AC="balanced"\nPLATFORM_PROFILE_ON_BAT="%s"\n' "$bat_pp" > /mnt/etc/tlp.d/10-gpu-pm.conf
 	fi
 	if [[ -f "${SCRIPT_DIR}/Conf_files/Environment/51-android.rules" ]]; then install -Dm644 "${SCRIPT_DIR}/Conf_files/Environment/51-android.rules" /mnt/etc/udev/rules.d/51-android.rules ; fi
 	if [[ -f "${SCRIPT_DIR}/Conf_files/Environment/10-hybrid-gpu" ]]; then install -Dm644 "${SCRIPT_DIR}/Conf_files/Environment/10-hybrid-gpu" /mnt/etc/profile.d/10-hybrid-gpu.sh ; fi
