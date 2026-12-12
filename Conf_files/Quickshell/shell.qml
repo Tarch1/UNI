@@ -1079,17 +1079,18 @@ ShellRoot {
 	Timer { interval: 1800000; running: !root.isMonitorDpmsOff; repeat: true; onTriggered: root.fetchWeather("") }
 	Timer {
 		id: mainTimer
-		property bool highFreq: root.isRecording || root.centerMode === "system" || (root.mediaCardOpen && root.mediaPlaying)
-		property bool medFreq: !highFreq && root.mediaPlaying && !root.screenLocked && !root.isMonitorDpmsOff && !(root.cfgPauseOnFullscreen && root.hasActiveFullWindow)
-		interval: (root.isMonitorDpmsOff && !root.isRecording) ? 60000 : (highFreq ? 1000 : (medFreq ? 5000 : (root.animWallpapers ? 15000 : 60000)))
+		property bool highFreq: root.isRecording || (root.mediaCardOpen && root.mediaPlaying)
+		property bool sysNetBt: root.centerMode === "system" && (root.sysSubmenu === "net" || root.sysSubmenu === "bt")
+		property bool medFreq: !highFreq && (sysNetBt || (root.mediaPlaying && !root.screenLocked && !root.isMonitorDpmsOff && !(root.cfgPauseOnFullscreen && root.hasActiveFullWindow)))
+		interval: (root.isMonitorDpmsOff && !root.isRecording) ? 60000 : (highFreq ? 1000 : (medFreq ? 3000 : (root.animWallpapers ? 15000 : 60000)))
 		running: true; repeat: true; property int tick: 0
 		onTriggered: {
 			if (root.isRecording) root.recSeconds++
-			if (root.activePlayer && !root.screenLocked && !root.isMonitorDpmsOff) root.syncMediaProg()
+			if (root.mediaPlaying && !root.screenLocked && !root.isMonitorDpmsOff) root.syncMediaProg()
 			if (!root.isMonitorDpmsOff) {
-				if (root.centerMode === "system" && (root.sysSubmenu === "" || root.sysSubmenu === "net" || root.sysSubmenu === "bt") && tick % 3 === 0) sysPoll.running = true
-				if (root.centerMode === "system" && root.subPollTabs.indexOf(root.sysSubmenu) >= 0 && tick % (root.sysSubmenu === "bt" ? 8 : 4) === 0) root.requestSubPoll(root.sysSubmenu)
-				if (root.weatherShort.includes("--") && tick > 0 && tick % (highFreq ? 300 : (medFreq ? 60 : 5)) === 0) root.fetchWeather("")
+				if (sysNetBt && tick % (highFreq ? 6 : 2) === 0) sysPoll.running = true
+				if (sysNetBt && tick % (root.sysSubmenu === "bt" ? (highFreq ? 9 : 3) : (highFreq ? 6 : 2)) === 0) root.requestSubPoll(root.sysSubmenu)
+				if (root.weatherShort.includes("--") && tick > 0 && tick % (highFreq ? 300 : (medFreq ? 100 : 5)) === 0) root.fetchWeather("")
 			}
 			if ((root.animWallpapers || root.isMonitorDpmsOff) && (!highFreq || tick % 15 === 0)) root.runDpmsFsPoll(true, root.animWallpapers && root.niriSocket !== "")
 			tick = (tick + 1) % 3600
@@ -1785,7 +1786,7 @@ ShellRoot {
 				WlrLayershell.layer: WlrLayer.Top; WlrLayershell.namespace: "waybar"
 				anchors.right: true
 				margins.top: 8 - islandWin.pad
-				margins.right: Math.max(0, Math.min(islandWin.scrW - implicitWidth, Math.round((islandWin.scrW + centerPill.width) / 2) + 10 - islandWin.pad))
+				margins.right: Math.max(0, Math.min(islandWin.scrW - implicitWidth, Math.round((islandWin.scrW + Math.max(40, Math.round(centerPill.targetW))) / 2) + 10 - islandWin.pad))
 				property real animW: leftPill.targetW
 				property real animH: leftPill.targetH
 				Behavior on animW { NumberAnimation { duration: root.animMs; easing.type: root.cfgIslandEasing } }
@@ -1821,12 +1822,15 @@ ShellRoot {
 						Behavior on opacity { NumberAnimation { duration: Math.round(root.animMs * 0.35) } }
 						text: root.lastActiveWs.toString(); color: root.color4; font.pixelSize: 14; font.bold: true
 					}
-					Item {
+					Loader {
 						anchors { top: parent.top; right: parent.right } width: 40; height: 40
+						active: leftPill.hasMedia
 						opacity: (leftPill.showMediaCompact && leftPill.width <= 46 && leftPill.height <= 46) ? 1.0 : 0.0; visible: opacity > 0.01
 						Behavior on opacity { NumberAnimation { duration: Math.round(root.animMs * 0.35) } }
-						QsRing { anchors.fill: parent; pct: root.mediaProg; strokeCol: root.color4 }
-						QsAlbumArt { anchors.centerIn: parent; boxSize: 26; radius: 13; iconSize: 13 }
+						sourceComponent: Item {
+							QsRing { anchors.fill: parent; pct: root.mediaProg; strokeCol: root.color4 }
+							QsAlbumArt { anchors.centerIn: parent; boxSize: 26; radius: 13; iconSize: 13 }
+						}
 					}
 					RowLayout {
 						id: wsRow; anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter } spacing: 6
@@ -1847,31 +1851,35 @@ ShellRoot {
 							}
 						}
 					}
-					ColumnLayout {
-						anchors { top: parent.top; right: parent.right; margins: 10 } width: 310; height: 130; spacing: 8
+					Loader {
+						anchors { top: parent.top; right: parent.right; margins: 10 } width: 310; height: 130
 						opacity: (leftPill.showMediaCard && leftPill.height >= 120) ? 1.0 : 0.0; visible: opacity > 0.01; enabled: leftPill.showMediaCard
+						active: leftPill.showMediaCard || opacity > 0.01
 						Behavior on opacity { NumberAnimation { duration: Math.round(root.animMs * 0.6); easing.type: Easing.OutQuad } }
-						RowLayout {
-							Layout.fillWidth: true; spacing: 10
-							QsAlbumArt { boxSize: 64; radius: 12; iconSize: 26 }
-							ColumnLayout {
-								Layout.fillWidth: true; spacing: 2
-								QsText { text: (root.activePlayer && root.activePlayer.trackTitle) ? root.activePlayer.trackTitle : "Media Playing"; font.pixelSize: 14; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
-								QsText { text: (root.activePlayer && root.activePlayer.trackArtist) ? root.activePlayer.trackArtist : "Unknown Artist"; color: root.withAlpha(root.fg, 0.8); elide: Text.ElideRight; Layout.fillWidth: true }
-								QsText { text: (root.activePlayer && root.activePlayer.identity) ? root.activePlayer.identity : "Player"; color: root.color8; font.pixelSize: 11; elide: Text.ElideRight; Layout.fillWidth: true }
-							}
-						}
-						ColumnLayout {
-							Layout.fillWidth: true; spacing: 3
-							Rectangle { Layout.fillWidth: true; implicitHeight: 5; radius: 3; color: root.subtleFillHover; Rectangle { width: parent.width * root.mediaProg; height: parent.height; radius: 3; color: root.color6 } }
+						sourceComponent: ColumnLayout {
+							spacing: 8
 							RowLayout {
-								Layout.fillWidth: true
-								QsText { text: root.activePlayer ? root.formatSec(root.activePlayer.position) : "0:00"; color: root.color8; font.pixelSize: 10 }
-								Item { Layout.fillWidth: true }
-								QsText { text: (root.activePlayer && root.activePlayer.length > 0) ? root.formatSec(root.activePlayer.length) : ""; color: root.color8; font.pixelSize: 10 }
+								Layout.fillWidth: true; spacing: 10
+								QsAlbumArt { boxSize: 64; radius: 12; iconSize: 26 }
+								ColumnLayout {
+									Layout.fillWidth: true; spacing: 2
+									QsText { text: (root.activePlayer && root.activePlayer.trackTitle) ? root.activePlayer.trackTitle : "Media Playing"; font.pixelSize: 14; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
+									QsText { text: (root.activePlayer && root.activePlayer.trackArtist) ? root.activePlayer.trackArtist : "Unknown Artist"; color: root.withAlpha(root.fg, 0.8); elide: Text.ElideRight; Layout.fillWidth: true }
+									QsText { text: (root.activePlayer && root.activePlayer.identity) ? root.activePlayer.identity : "Player"; color: root.color8; font.pixelSize: 11; elide: Text.ElideRight; Layout.fillWidth: true }
+								}
 							}
+							ColumnLayout {
+								Layout.fillWidth: true; spacing: 3
+								Rectangle { Layout.fillWidth: true; implicitHeight: 5; radius: 3; color: root.subtleFillHover; Rectangle { width: parent.width * root.mediaProg; height: parent.height; radius: 3; color: root.color6 } }
+								RowLayout {
+									Layout.fillWidth: true
+									QsText { text: root.activePlayer ? root.formatSec(root.activePlayer.position) : "0:00"; color: root.color8; font.pixelSize: 10 }
+									Item { Layout.fillWidth: true }
+									QsText { text: (root.activePlayer && root.activePlayer.length > 0) ? root.formatSec(root.activePlayer.length) : ""; color: root.color8; font.pixelSize: 10 }
+								}
+							}
+							QsMediaControls { Layout.alignment: Qt.AlignHCenter }
 						}
-						QsMediaControls { Layout.alignment: Qt.AlignHCenter }
 					}
 				}
 			}
@@ -2059,15 +2067,7 @@ ShellRoot {
 						id: calPanelComp
 						Item {
 							readonly property real contentH: (centerPill.isCalOpen ? calCardCol.implicitHeight : calPreviewBox.implicitHeight) + 52
-							function focusPrompt() {
-								if (root.weatherLocPrompt) locInlineInput.focusInput()
-								else if (root.eventInputActive && !eventAddInput.activeFocus) eventAddInput.forceActiveFocus()
-							}
-							Connections {
-								target: root
-								function onEventInputActiveChanged() { if (!root.eventInputActive) eventAddInput.text = "" }
-								function onSelectedDateIsoChanged() { eventAddInput.text = "" }
-							}
+							function focusPrompt() { if (daySubLoader.item) daySubLoader.item.focusPrompt() }
 							ColumnLayout {
 								id: calCardCol
 								anchors { top: parent.top; left: parent.left; right: parent.right; leftMargin: 10; rightMargin: 10; topMargin: 2 } spacing: 8
@@ -2089,8 +2089,8 @@ ShellRoot {
 													Layout.fillWidth: true; implicitHeight: 28; radius: 7
 													color: modelData.today ? (isHov ? root.withAlpha(root.color4, 0.22) : root.color4) : (isHov ? root.color4 : "transparent")
 													border.width: (modelData.today && isHov) ? 1.5 : 0; border.color: root.color4
-													Behavior on color { ColorAnimation { duration: root.hoverMs } }
-													QsText { anchors { centerIn: parent; verticalCenterOffset: dayCell.hasEv ? -2 : 0 } text: modelData.day; color: modelData.today ? (dayCell.isHov ? root.color4 : root.bg) : (dayCell.isHov ? root.bg : root.fg); font.bold: modelData.today || dayCell.isHov; Behavior on color { ColorAnimation { duration: root.hoverMs } } }
+													Behavior on color { enabled: centerPill.isCalOpen && root.hoverMs > 0; ColorAnimation { duration: root.hoverMs } }
+													QsText { anchors { centerIn: parent; verticalCenterOffset: dayCell.hasEv ? -2 : 0 } text: modelData.day; color: modelData.today ? (dayCell.isHov ? root.color4 : root.bg) : (dayCell.isHov ? root.bg : root.fg); font.bold: modelData.today || dayCell.isHov; Behavior on color { enabled: centerPill.isCalOpen && root.hoverMs > 0; ColorAnimation { duration: root.hoverMs } } }
 													Rectangle { visible: dayCell.hasEv; width: 4; height: 4; radius: 2; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 3 } color: (modelData.today && !dayCell.isHov) || (!modelData.today && dayCell.isHov) ? root.bg : root.color5 }
 													MouseArea {
 														id: dayMouse; anchors.fill: parent; enabled: centerPill.isCalOpen && modelData.day !== ""; hoverEnabled: enabled; acceptedButtons: Qt.LeftButton | Qt.RightButton
@@ -2104,6 +2104,10 @@ ShellRoot {
 									MouseArea { id: calPrevMouse; anchors.fill: parent; visible: centerPill.isHoverPreview; hoverEnabled: true; acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton; onClicked: mouse => { if (mouse.button === Qt.LeftButton) root.setPanel("calendar"); else if (mouse.button === Qt.RightButton) root.setPanel("system"); else if (mouse.button === Qt.MiddleButton) root.setPanel("launcher", true) } }
 								}
 
+								Loader {
+									Layout.fillWidth: true; visible: active; Layout.preferredHeight: item ? item.implicitHeight : 0
+									active: centerPill.isCalOpen && root.calSubmenu === "" && notifServer.trackedNotifications.values.length > 0
+									sourceComponent: Component {
 								ColumnLayout {
 									visible: centerPill.isCalOpen && root.calSubmenu === "" && notifServer.trackedNotifications.values.length > 0
 									Layout.fillWidth: true; spacing: 6
@@ -2128,7 +2132,13 @@ ShellRoot {
 										}
 									}
 								}
+									}
+								}
 
+								Loader {
+									id: daySubLoader; Layout.fillWidth: true; visible: active; Layout.preferredHeight: item ? item.implicitHeight : 0
+									active: centerPill.isCalOpen && root.calSubmenu === "day"
+									sourceComponent: Component {
 								// Day Submenu (Appointments + Location + Weather Info + Weekly Forecast)
 								ColumnLayout {
 									id: daySubCol; visible: centerPill.isCalOpen && root.calSubmenu === "day"
@@ -2137,6 +2147,15 @@ ShellRoot {
 									property var dayData: root.weatherDays[root.selectedDateIso] || null
 									property var dayEvs: root.calEvents[root.selectedDateIso] || []
 									property var nextDays: root.upcomingDays(root.selectedDateIso, root.weatherDays)
+									function focusPrompt() {
+										if (root.weatherLocPrompt) locInlineInput.focusInput()
+										else if (root.eventInputActive && !eventAddInput.activeFocus) eventAddInput.forceActiveFocus()
+									}
+									Connections {
+										target: root
+										function onEventInputActiveChanged() { if (!root.eventInputActive) eventAddInput.text = "" }
+										function onSelectedDateIsoChanged() { eventAddInput.text = "" }
+									}
 
 									QsCard {
 										implicitHeight: evInnerCol.implicitHeight + 14
@@ -2267,6 +2286,8 @@ ShellRoot {
 										}
 									}
 								}
+									}
+								}
 							}
 						}
 					}
@@ -2275,24 +2296,44 @@ ShellRoot {
 						id: sysPanelComp
 						Item {
 							id: sysContainer
-							readonly property real contentH: sysUnifiedCol.implicitHeight + 52
+							readonly property real contentH: (sysSubLoader.item ? sysSubLoader.item.implicitHeight : 200) + 52
 							property real viewOffset: 0; property real viewOpacity: 1.0
-							function focusPrompt() { if (root.wifiPromptSsid !== "") wifiPromptBox.focusInput() }
+							function focusPrompt() { if (sysSubLoader.item && sysSubLoader.item.focusPrompt) sysSubLoader.item.focusPrompt() }
 							NumberAnimation { id: subSlideAnim; target: sysContainer; property: "viewOffset"; to: 0; duration: root.cfgSubmenuAnimStyle === "slide" ? root.subAnimMs : 0; easing.type: Easing.OutQuad }
 							NumberAnimation { id: subFadeAnim; target: sysContainer; property: "viewOpacity"; from: 0.35; to: 1.0; duration: root.subAnimMs; easing.type: Easing.OutQuad }
 							Connections {
 								target: root
-								function onWifiPromptSsidChanged() { wifiPromptBox.clearText() }
 								function onSysSubmenuChanged() {
 									if (root.subAnimMs <= 0) { sysContainer.viewOffset = 0; sysContainer.viewOpacity = 1.0; return }
 									subFadeAnim.restart()
 									if (root.cfgSubmenuAnimStyle === "slide") { subSlideAnim.from = root.sysSubmenu !== "" ? root.cfgSubmenuSlidePx : -root.cfgSubmenuSlidePx; subSlideAnim.restart() }
 								}
 							}
-							ColumnLayout {
-								id: sysUnifiedCol; opacity: sysContainer.viewOpacity; transform: Translate { x: sysContainer.viewOffset }
-								anchors { top: parent.top; left: parent.left; right: parent.right; leftMargin: 10; rightMargin: 10; topMargin: 2 } spacing: 6
-
+							Loader {
+								id: sysSubLoader; opacity: sysContainer.viewOpacity; transform: Translate { x: sysContainer.viewOffset }
+								anchors { top: parent.top; left: parent.left; right: parent.right; leftMargin: 10; rightMargin: 10; topMargin: 2 }
+								sourceComponent: {
+									switch (root.sysSubmenu) {
+										case "":           return sysMainComp
+										case "appearance": return sysAppearanceComp
+										case "battery":    return sysBatteryComp
+										case "rec":        return sysRecComp
+										case "cpu":        return sysCpuComp
+										case "sound":
+										case "mic":        return sysAudioComp
+										case "display":    return sysDisplayComp
+										case "tray":       return sysTrayComp
+										case "net":
+										case "bt":         return sysWirelessComp
+										case "power":      return sysPowerComp
+										default:           return sysMainComp
+									}
+								}
+							}
+							Component {
+								id: sysMainComp
+								ColumnLayout {
+									spacing: 6
 								// QuickTiles Grid
 								GridLayout {
 									visible: root.sysSubmenu === ""; Layout.fillWidth: true; columns: 2; uniformCellWidths: true; rowSpacing: 8; columnSpacing: 8
@@ -2373,7 +2414,12 @@ ShellRoot {
 										onBarMoved: r => setRatio(r)
 									}
 								}
-
+								}
+							}
+							Component {
+								id: sysAppearanceComp
+								ColumnLayout {
+									spacing: 6
 								// Appearance Submenu (UI Blur, Animations, Animated Wallpapers)
 								GridLayout {
 									visible: root.sysSubmenu === "appearance"; Layout.fillWidth: true; columns: 2; uniformCellWidths: true; rowSpacing: 8; columnSpacing: 8
@@ -2393,7 +2439,12 @@ ShellRoot {
 									subCol: root.wallSwitching ? root.color3 : (root.animWallpapers ? root.color4 : root.color2)
 									onTileClicked: root.toggleWallpaperMode()
 								}
-
+								}
+							}
+							Component {
+								id: sysBatteryComp
+								ColumnLayout {
+									spacing: 6
 								// Battery & Power Submenu (Display-Style Flat Cards)
 								QsScrollCol {
 									visible: root.sysSubmenu === "battery"; maxHeight: 440; spacing: 8
@@ -2461,7 +2512,12 @@ ShellRoot {
 										}
 									}
 								}
-
+								}
+							}
+							Component {
+								id: sysRecComp
+								ColumnLayout {
+									spacing: 6
 								// Screen Recorder Controls
 								Repeater {
 									model: root.sysSubmenu === "rec" ? [
@@ -2475,7 +2531,12 @@ ShellRoot {
 										onTileClicked: { if (modelData.key === "sys") root.recSysAudio = !root.recSysAudio; else if (modelData.key === "mic") root.recMicAudio = !root.recMicAudio; else root.recAreaSelect = !root.recAreaSelect }
 									}
 								}
-
+								}
+							}
+							Component {
+								id: sysCpuComp
+								ColumnLayout {
+									spacing: 6
 								// System Info Graphs, Storage & Kernel Footer
 								Repeater {
 									model: root.sysSubmenu === "cpu" ? [
@@ -2487,6 +2548,31 @@ ShellRoot {
 								}
 								QsBar { visible: root.sysSubmenu === "cpu"; icon: "󰋊"; label: "Root (/) • " + root.diskRootInfo; pct: root.diskRootPct; accentCol: root.color6 }
 								QsTile { visible: root.sysSubmenu === "cpu"; interactive: false; icon: "󰌽"; iconFg: root.color4; title: "Kernel: " + root.kernelVer + "  •  Up: " + root.uptimeStr; sub: "Secondary Drive: " + root.diskSecInfo; subCol: root.color8 }
+								}
+							}
+							Component {
+								id: sysAudioComp
+								ColumnLayout {
+									spacing: 6
+								// Display, Sound & Mic Sliders
+								Repeater {
+									model: [root.sysSubmenu]
+									QsBar {
+										required property string modelData; interactive: true
+										visible: root.sysSubmenu === "" || (modelData !== "display" && root.sysSubmenu === modelData)
+										property bool isMuted: modelData === "sound" ? root.outMuted : (modelData === "mic" ? root.micMuted : false)
+										property bool isNight: modelData === "display" && root.nightLightOn
+										pct: modelData === "display" ? root.brightnessPct : (modelData === "sound" ? root.outVolPct : root.micVolPct)
+										icon: modelData === "display" ? (isNight ? "󰖔" : "󰃠") : (modelData === "sound" ? (isMuted ? "󰖁" : (root.isHeadphones ? "󰋋" : "󰕾")) : (isMuted ? "󰍭" : (root.isHeadsetMic ? "󰋎" : "󰍬")))
+										label: modelData === "display" ? (isNight ? "Display • Night Light" : "Display") : (modelData === "sound" ? "Sound" : "Mic")
+										rightText: isMuted ? "Mute" : (pct + "%"); accentCol: isMuted ? root.color8 : root.color4
+										iconBg: isMuted ? root.withAlpha(root.color1, 0.22) : (isNight ? root.withAlpha(root.color2, 0.25) : root.subtleFill); iconFg: isMuted ? root.color1 : (isNight ? root.color2 : root.color4)
+										function setRatio(r) { let cl = Math.max(0, Math.min(1, r)) * 100; if (modelData === "display") root.setBrightness(cl, false); else root.setAudioVol(modelData === "mic", cl) }
+										onIconClicked: btn => { if (btn === Qt.RightButton) root.openSubmenu(modelData); else if (modelData === "display") { root.nightLightOn = !root.nightLightOn; nightLightApplyTimer.stop(); root.applyNightLight() } else root.toggleAudioMute(modelData === "mic") }
+										onBarPressed: (btn, r) => { if (btn === Qt.RightButton || r < 0) { if (root.sysSubmenu === "") root.openSubmenu(modelData) } else setRatio(r) }
+										onBarMoved: r => setRatio(r)
+									}
+								}
 
 								// Audio Devices Submenu
 								ColumnLayout {
@@ -2500,7 +2586,12 @@ ShellRoot {
 										}
 									}
 								}
-
+								}
+							}
+							Component {
+								id: sysDisplayComp
+								ColumnLayout {
+									spacing: 6
 								// Display Submenu
 								ColumnLayout {
 									visible: root.sysSubmenu === "display"; Layout.fillWidth: true; spacing: 8
@@ -2551,7 +2642,12 @@ ShellRoot {
 										onBarMoved: r => setKelvin(r)
 									}
 								}
-
+								}
+							}
+							Component {
+								id: sysTrayComp
+								ColumnLayout {
+									spacing: 6
 								// System Tray Submenu
 								QsScrollCol {
 									visible: root.sysSubmenu === "tray"; maxHeight: 400; spacing: 6
@@ -2561,7 +2657,14 @@ ShellRoot {
 										QsTile { id: traySubCard; required property var modelData; implicitHeight: 46; radius: 12; iconSource: modelData.icon; title: modelData.title || modelData.tooltipTitle || modelData.id || "Tray App"; rightText: modelData.hasMenu ? "Menu / Open" : "Open"; onTileClicked: btn => root.activateTrayItem(modelData, centerWin, traySubCard, btn) }
 									}
 								}
-
+								}
+							}
+							Component {
+								id: sysWirelessComp
+								ColumnLayout {
+									spacing: 6
+									function focusPrompt() { if (root.wifiPromptSsid !== "") wifiPromptBox.focusInput() }
+									Connections { target: root; function onWifiPromptSsidChanged() { wifiPromptBox.clearText() } }
 								// Network & Bluetooth Submenu
 								QsScrollCol {
 									id: wirelessCol; visible: root.sysSubmenu === "net" || root.sysSubmenu === "bt"; maxHeight: 420; spacing: 8
@@ -2657,7 +2760,12 @@ ShellRoot {
 										}
 									}
 								}
-
+								}
+							}
+							Component {
+								id: sysPowerComp
+								ColumnLayout {
+									spacing: 6
 								// Power Menu Submenu
 								ColumnLayout {
 									visible: root.sysSubmenu === "power"; Layout.fillWidth: true; spacing: 6
@@ -2665,6 +2773,7 @@ ShellRoot {
 										model: root.sysSubmenu === "power" ? [{ "icon": "󰑐", "label": "Reboot System", "act": "reboot" }, { "icon": "󰤄", "label": "Suspend", "act": "suspend" }, { "icon": "󰒲", "label": "Hibernate", "act": "hibernate" }, { "icon": "󰌾", "label": "Lock Screen", "act": "lock" }, { "icon": "󰍃", "label": "Log Out", "act": "logout" }] : []
 										QsTile { required property var modelData; visible: modelData.act !== "hibernate" || root.canHibernate; implicitHeight: 46; icon: modelData.icon; iconFg: root.color4; title: modelData.label; onTileClicked: root.execPower(modelData.act) }
 									}
+								}
 								}
 							}
 						}
@@ -2678,7 +2787,7 @@ ShellRoot {
 				WlrLayershell.layer: WlrLayer.Top; WlrLayershell.namespace: "waybar"
 				anchors.left: true
 				margins.top: 8 - islandWin.pad
-				margins.left: Math.max(0, Math.min(islandWin.scrW - 40 - islandWin.pad * 2, Math.round((islandWin.scrW + centerPill.width) / 2) + 10 - islandWin.pad))
+				margins.left: Math.max(0, Math.min(islandWin.scrW - 40 - islandWin.pad * 2, Math.round((islandWin.scrW + Math.max(40, Math.round(centerPill.targetW))) / 2) + 10 - islandWin.pad))
 				implicitWidth: 40 + islandWin.pad * 2
 				implicitHeight: 40 + islandWin.pad * 2
 
@@ -2707,23 +2816,42 @@ ShellRoot {
 	// === NOTIFICATION POPUPS ===
 	Variants {
 		model: Quickshell.screens
-		QsLayerWin {
-			id: notifWin
-			property int popPad: (root.isHyprland && !root.blurActive) ? 12 : 0
-			visible: root.popupNotifications.length > 0 && root.centerMode === "none" && !root.hoverPreviewActive && !root.screenLocked
-			WlrLayershell.layer: WlrLayer.Overlay; WlrLayershell.namespace: "swaync-notification-window"
-			margins.top: 56; implicitWidth: 360 + popPad * 2; implicitHeight: notifPopupCol.implicitHeight + popPad * 2
-			ColumnLayout {
-				id: notifPopupCol; anchors.fill: parent; anchors.margins: notifWin.popPad; spacing: 10
-				Repeater {
-					model: root.popupNotifications
+		Scope {
+			id: notifScope
+			required property var modelData
+			Variants {
+				model: [0, 1, 2, 3]
+				PanelWindow {
+					id: nsWin
+					required property var modelData
+					property int slotIdx: Number(modelData)
+					property int popPad: (root.isHyprland && !root.blurActive) ? 12 : 0
+					property var notifObj: slotIdx < root.popupNotifications.length ? root.popupNotifications[slotIdx] : null
+					screen: notifScope.modelData
+					visible: root.centerMode === "none" && !root.hoverPreviewActive && !root.screenLocked && notifObj !== null
+					WlrLayershell.exclusionMode: ExclusionMode.Ignore
+					WlrLayershell.layer: WlrLayer.Overlay
+					WlrLayershell.namespace: "swaync-notification-window"
+					anchors { top: true }
+					color: "transparent"
+					margins.top: 56 + slotIdx * 78 - popPad
+					implicitWidth: 360 + popPad * 2
+					implicitHeight: 68 + popPad * 2
+					QsShadow { target: popCard; targetRadius: popCard.radius }
 					Rectangle {
-						id: popCard; required property var modelData; Layout.fillWidth: true; implicitHeight: 68; radius: 16; color: root.withAlpha(root.bg, root.panelAlpha); border.width: 2; border.color: root.color4
-						QsShadow { target: popCard; targetRadius: popCard.radius; asChild: true }
+						id: popCard; anchors { fill: parent; margins: nsWin.popPad }
+						radius: 16; color: root.withAlpha(root.bg, root.panelAlpha); border.width: 2; border.color: root.color4; clip: true
 						ColumnLayout {
 							anchors.fill: parent; anchors.margins: 12; spacing: 3
-							QsText { text: modelData.summary || "Notification"; color: root.color4; font.pixelSize: 13; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
-							QsText { text: modelData.body || ""; font.pixelSize: 11; elide: Text.ElideRight; Layout.fillWidth: true }
+							QsText { text: (nsWin.notifObj && nsWin.notifObj.summary) ? nsWin.notifObj.summary : "Notification"; color: root.color4; font.pixelSize: 13; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
+							QsText { text: (nsWin.notifObj && nsWin.notifObj.body) ? nsWin.notifObj.body : ""; font.pixelSize: 11; elide: Text.ElideRight; Layout.fillWidth: true }
+						}
+						MouseArea {
+							anchors.fill: parent
+							onClicked: {
+								let a = root.popupNotifications.slice()
+								if (nsWin.slotIdx < a.length) { a.splice(nsWin.slotIdx, 1); root.popupNotifications = a }
+							}
 						}
 					}
 				}
