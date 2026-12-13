@@ -124,7 +124,7 @@ window-rule {
 }
 
 window-rule {
-	match app-id="^(kitty|pcmanfm-qt|featherpad)$"
+	match app-id="^(kitty|pcmanfm-qt|featherpad|xdg-desktop-portal-lxqt)$"
 	draw-border-with-background false
 	background-effect {
 		blur true // qs-blur
@@ -133,7 +133,7 @@ window-rule {
 }
 
 window-rule {
-	match app-id="^(pcmanfm-qt|featherpad)$"
+	match app-id="^(pcmanfm-qt|featherpad|xdg-desktop-portal-lxqt)$"
 	opacity 0.80
 }
 
