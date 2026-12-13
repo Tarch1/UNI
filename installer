@@ -824,7 +824,7 @@ PKGcheck () {
 	elif [[ "$DE" =~ ^(Hyprland|Niri)$ ]]; then
 		if [[ "$DE" == "Hyprland" ]]; then desktop=(hyprland xdg-desktop-portal-hyprland)
 		else desktop=(niri xdg-desktop-portal-gnome xwayland-satellite) ; fi
-		desktop+=(hypridle polkit-kde-agent xdg-desktop-portal-gtk qt6-wayland)
+		desktop+=(hypridle polkit-kde-agent xdg-desktop-portal xdg-desktop-portal-gtk qt6-wayland)
 		if [[ "$UI" == "Quickshell" ]]; then
 			desktop+=(qt6-svg qt6-5compat qt6-imageformats qt6-multimedia)
 			if [[ "$os_l" != "void" ]]; then desktop+=(qt6-multimedia-ffmpeg) ; fi
@@ -899,6 +899,7 @@ PKGcheck () {
 	echo "Checking remote package availability..."
 	declare -A repo_map=()
 	if [[ "$os_l" == "void" ]]; then while read -r pkg; do [[ -n "$pkg" ]] && repo_map["$pkg"]=1 ; done < <($PKGmanager$PKGchk -R -s "" | awk '{print $2}' | sed 's/-[0-9].*//') ; else while read -r pkg; do [[ -n "$pkg" ]] && repo_map["$pkg"]=1 ; done < <($PKGmanager$PKGinst"lq") ; fi
+	if [[ "$DE" =~ ^(Hyprland|Niri)$ && -n "${repo_map[xdg-desktop-portal-lxqt]:-}" ]]; then desktop+=(xdg-desktop-portal-lxqt) ; fi
 	if [[ "$DE" =~ ^(Hyprland|Niri)$ && "$UI" == "Quickshell" ]]; then
 		if [[ -n "${repo_map[quickshell]:-}" ]]; then desktop+=(quickshell)
 		elif [[ "$os_l" != "void" ]]; then AUR_PKGS+=(quickshell-git)
@@ -1029,11 +1030,19 @@ UserSetup () {
 		fi
 		if [[ -f "$ucfg/wallust/templates/colors-quickshell.json" ]]; then sed -i "s|\"uiBlur\": *[a-z]*|\"uiBlur\": $init_fx|" "$ucfg/wallust/templates/colors-quickshell.json" ; fi
 
+		mkdir -p "$ucfg/xdg-desktop-portal" "$uhome/.local/share/dbus-1/services"
+		printf '[D-BUS Service]\nName=org.freedesktop.impl.portal.desktop.lxqt\nExec=/usr/bin/env QT_QPA_PLATFORMTHEME=qt6ct /usr/lib/xdg-desktop-portal-lxqt\n' > "$uhome/.local/share/dbus-1/services/org.freedesktop.impl.portal.desktop.lxqt.service"
+		if [[ "$init_sys" == "systemd" ]]; then
+			mkdir -p "$ucfg/systemd/user/xdg-desktop-portal-lxqt.service.d"
+			printf '[Service]\nEnvironment=QT_QPA_PLATFORMTHEME=qt6ct\n' > "$ucfg/systemd/user/xdg-desktop-portal-lxqt.service.d/override.conf"
+		fi
 		local cfg=""
 		if [[ "$DE" == "Niri" ]]; then
 			mkdir -p "$ucfg/niri" ; cp -rT "${SCRIPT_DIR}/Conf_files/Niri" "$ucfg/niri" ; cfg="$ucfg/niri/config.kdl"
+			printf '[preferred]\ndefault=gtk\norg.freedesktop.impl.portal.FileChooser=lxqt;gtk\norg.freedesktop.impl.portal.ScreenCast=gnome\norg.freedesktop.impl.portal.Screenshot=gnome\n' > "$ucfg/xdg-desktop-portal/niri-portals.conf"
 		elif [[ "$DE" == "Hyprland" ]]; then
 			cp -rT "${SCRIPT_DIR}/Conf_files/Hyprland" "$ucfg/hypr" ; cfg="$ucfg/hypr/hyprland.conf"
+			printf '[preferred]\ndefault=hyprland;gtk\norg.freedesktop.impl.portal.FileChooser=lxqt;gtk\n' > "$ucfg/xdg-desktop-portal/hyprland-portals.conf"
 		fi
 
 		local cfg_seds=() cfg_starts=() qs_flags=() cfg_appends=""
@@ -1154,13 +1163,14 @@ UserSetup () {
 	fi
 	rm -f /mnt/etc/sudoers.d/99-installer-temp
 	if [[ "$VBTsel" -eq 1 ]]; then
-		printf 'LIBGL_ALWAYS_SOFTWARE=1\nKITTY_DISABLE_WAYLAND=1\nQT_QPA_PLATFORMTHEME=qt6ct\n' >> /mnt/etc/environment
+		printf 'LIBGL_ALWAYS_SOFTWARE=1\nKITTY_DISABLE_WAYLAND=1\nQT_QPA_PLATFORMTHEME=qt6ct\nGTK_USE_PORTAL=1\n' >> /mnt/etc/environment
 	else
-		printf 'MOZ_ENABLE_WAYLAND=1\nQT_QPA_PLATFORM="wayland;xcb"\nQT_QPA_PLATFORMTHEME=qt6ct\nGDK_BACKEND="wayland,x11"\nSDL_VIDEODRIVER=wayland\nELECTRON_OZONE_PLATFORM_HINT=auto\nQT_FFMPEG_DECODING_HW_DEVICE_TYPES=vaapi\n' >> /mnt/etc/environment
+		printf 'MOZ_ENABLE_WAYLAND=1\nQT_QPA_PLATFORM="wayland;xcb"\nQT_QPA_PLATFORMTHEME=qt6ct\nGDK_BACKEND="wayland,x11"\nGTK_USE_PORTAL=1\nSDL_VIDEODRIVER="wayland,x11"\nELECTRON_OZONE_PLATFORM_HINT=auto\nQT_FFMPEG_DECODING_HW_DEVICE_TYPES=vaapi\n' >> /mnt/etc/environment
 		if [[ -n "$va_drv" ]]; then printf 'LIBVA_DRIVER_NAME=%s\n' "$va_drv" >> /mnt/etc/environment ; fi
 	fi
-	mkdir -p /mnt/etc/skel/.config
+	mkdir -p /mnt/etc/skel/.config /mnt/etc/skel/.local/share/dbus-1/services
 	cp -r "$ucfg/"* /mnt/etc/skel/.config/ 2>/dev/null || true
+	if [[ -f "$uhome/.local/share/dbus-1/services/org.freedesktop.impl.portal.desktop.lxqt.service" ]]; then cp "$uhome/.local/share/dbus-1/services/org.freedesktop.impl.portal.desktop.lxqt.service" /mnt/etc/skel/.local/share/dbus-1/services/ ; fi
 }
 InstallationSetup () {
 	INSTALL_MODE="host" ; IRFS="Host"
