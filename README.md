@@ -77,7 +77,7 @@ Once confirmed, `installer` enables multilib/lib32 (and optionally Artix `[unive
 Boot an Arch, Artix, or Void live ISO with an active internet connection:
 
 ```bash
-git clone <repo-url> uni
+git clone https://github.com/Tarch1/uni
 cd uni
 chmod +x installer
 sudo ./installer
