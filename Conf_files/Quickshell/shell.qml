@@ -22,7 +22,7 @@ ShellRoot {
 	property bool cfgEnableBlur: !isVM
 	property bool cfgEnableAnimations: true
 	property int cfgIslandAnimMs: 220
-	property int cfgIslandCloseMs: 170
+	property int cfgIslandCloseMs: 250
 	property int cfgIslandEasing: Easing.OutQuart
 	property string cfgSubmenuAnimStyle: "fade"
 	property int cfgSubmenuAnimMs: 180
@@ -44,8 +44,9 @@ ShellRoot {
 
 	component QsLayerWin: PanelWindow {
 		required property var modelData
+		property var targetScreen: modelData
 		property bool fullScreen: false
-		screen: modelData
+		screen: targetScreen
 		WlrLayershell.exclusionMode: ExclusionMode.Ignore
 		anchors { top: true; bottom: fullScreen; left: fullScreen; right: fullScreen }
 		color: "transparent"
@@ -203,15 +204,23 @@ ShellRoot {
 		}
 	}
 
-	component QsWinHover: Loader {
+	component QsWinHover: HoverHandler {
 		property bool track: true
-		readonly property bool hovered: item ? item.h : false
-		anchors.fill: parent
-		active: track
-		sourceComponent: Item {
-			property alias h: hh.hovered
-			HoverHandler { id: hh }
+		enabled: track
+		blocking: false
+	}
+
+	component QsPill: Rectangle {
+		id: pillRoot
+		property bool fadeOnShow: false
+		radius: 20; color: root.withAlpha(root.bg, root.panelAlpha); clip: true
+		border.width: 1; border.color: root.color4
+		Behavior on border.color { ColorAnimation { duration: root.hoverMs } }
+		function playFadeIn(vis) {
+			if (vis && fadeOnShow && root.animMs > 0 && !root.screenLocked) pillFadeIn.restart()
+			else { pillFadeIn.stop(); opacity = 1.0 }
 		}
+		NumberAnimation { id: pillFadeIn; target: pillRoot; property: "opacity"; from: 0.0; to: 1.0; duration: Math.round(root.animMs * 0.75); easing.type: Easing.OutCubic }
 	}
 
 	component QsCard: Rectangle {
@@ -576,7 +585,7 @@ ShellRoot {
 	property int closeMs: animActive ? cfgIslandCloseMs : 0
 	property int hoverMs: animActive ? 130 : 0
 	property int subAnimMs: (animActive && cfgSubmenuAnimStyle !== "none") ? cfgSubmenuAnimMs : 0
-	property int subCloseMs: Math.round(subAnimMs * 0.75)
+	property int subCloseMs: subAnimMs
 	property real panelAlpha: blurActive ? cfgGlassOpacity : cfgSolidOpacity
 
 	property string wallpaperPath: ""; property string wallpaperFrame: ""; property string wallpaperSilhouette: ""
@@ -862,13 +871,17 @@ ShellRoot {
 			else if (subPollTabs.indexOf(sysSubmenu) >= 0) requestSubPoll(sysSubmenu)
 		}
 	}
+	function resetCalendarToToday(force) {
+		let d = new Date()
+		if (force || calMonth !== d.getMonth() || calYear !== d.getFullYear()) { calMonth = d.getMonth(); calYear = d.getFullYear(); selectedDateIso = todayIso; updateCalendar() }
+	}
 	function setPanel(mode, toggle) {
 		if (toggle && centerMode === mode) mode = "none"
 		autoCloseTimer.stop(); clearSubState()
 		if (mode !== "none") {
 			hoverPreviewActive = false; sysSubmenu = ""; calSubmenu = ""
 			if (mode === "launcher") { searchQuery = ""; selectedAppIndex = 0 }
-			else if (mode === "calendar") { let d = new Date(); calMonth = d.getMonth(); calYear = d.getFullYear(); selectedDateIso = todayIso; updateCalendar() }
+			else if (mode === "calendar") resetCalendarToToday(true)
 		}
 		centerMode = mode
 		if (mode === "overview") pollCurrentView()
@@ -904,6 +917,7 @@ ShellRoot {
 		} else a.execute()
 	}
 	function focusWorkspace(idx) { lastActiveWs = idx; runCmd((isHyprland ? "hyprctl dispatch workspace " : "niri msg action focus-workspace ") + idx) }
+	function stepWorkspace(delta) { wsExpanded = true; wsCollapseTimer.restart(); focusWorkspace(Math.max(1, lastActiveWs + delta)) }
 	function mediaAction(act) { if (!activePlayer) return; if (act === "prev") activePlayer.previous(); else if (act === "next") activePlayer.next(); else activePlayer.togglePlaying() }
 	function activateTrayItem(item, win, w, btn) {
 		try {
@@ -1498,15 +1512,15 @@ ShellRoot {
 	Process {
 		id: subPoll
 		property string activeSub: ""; property string queuedSub: ""
-		environment: ({ "QS_SUB": activeSub, "QS_BT_EN": root.btEnabled ? "1" : "0" })
+		environment: ({ "QS_SUB": activeSub })
 		command: ["bash", "-c", "
 			sub=\"$QS_SUB\"
-			if [[ \"$sub\" == \"net\" || \"$sub\" == \"prefetch\" ]]; then
+			if [[ \"$sub\" == \"net\" ]]; then
 				nets=$(nmcli -t -f IN-USE,SIGNAL,SECURITY,SSID,CHAN,RATE,BARS dev wifi list --rescan no 2>/dev/null | awk -F: 'length($4)>0 {printf \"%s^%s^%s^%s^Ch %s • %s • %s • %s;\", ($1==\"*\"?\"1\":\"0\"), $2, ($3==\"\"?\"Open\":$3), $4, $5, $6, ($3==\"\"?\"Unsecured\":$3), $7; if(++n>=12) exit}')
 				saved=$(nmcli -t -f NAME,TYPE connection show 2>/dev/null | awk -F: '$2==\"802-11-wireless\"{printf \"%s;\", $1}')
 				printf 'NET:%s\\nSAVED:%s\\n' \"$nets\" \"$saved\"
 			fi
-			if [[ \"$sub\" == \"bt\" || ( \"$sub\" == \"prefetch\" && \"$QS_BT_EN\" == \"1\" ) ]]; then
+			if [[ \"$sub\" == \"bt\" ]]; then
 				devs=\"\"
 				if compgen -G '/sys/class/bluetooth/hci*' >/dev/null 2>&1; then
 					devs=$(timeout 2 bluetoothctl devices 2>/dev/null | awk '/^Device ([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}/{print; if(++n>=12) exit}')
@@ -1536,10 +1550,10 @@ ShellRoot {
 				else printf 'BT:\\nPAIRED:\\n'
 				fi
 			fi
-			if [[ \"$sub\" == \"sound\" || \"$sub\" == \"mic\" || \"$sub\" == \"prefetch\" ]]; then
+			if [[ \"$sub\" == \"sound\" || \"$sub\" == \"mic\" ]]; then
 				wpctl status 2>/dev/null | awk '/^Audio/{a=1} /^Video|^Settings/{a=0} a&&/Sinks:/{m=1;next} a&&/Sources:/{m=2;next} a&&/Filters:|Streams:|[Ee]ndpoints:/{m=0} m&&/[0-9]+\\./{act=(index($0,\"*\")>0)?1:0; l=$0; sub(/^[^0-9]*/,\"\",l); id=l; sub(/\\..*/,\"\",id); sub(/^[0-9]+\\.[[:space:]]*/,\"\",l); sub(/[[:space:]]*\\[vol.*/,\"\",l); if(m==1)sk=sk id\"^\"l\"^\"act\";\"; else sr=sr id\"^\"l\"^\"act\";\"} END{printf \"SINK:%s\\nSRC:%s\\n\",sk,sr}'
 			fi
-			if [[ \"$sub\" == \"display\" || \"$sub\" == \"prefetch\" ]]; then
+			if [[ \"$sub\" == \"display\" ]]; then
 				if [[ -n \"$NIRI_SOCKET\" ]]; then
 					disp=$(niri msg outputs 2>/dev/null | awk '/^Output /{if(name!=\"\")printf \"%s^%s^%s^%s;\",name,cur,scale,modes; name=$0; sub(/^.*\\(/,\"\",name); sub(/\\)[[:space:]]*$/,\"\",name); cur=\"1920x1080@60\"; scale=\"1.0\"; modes=\"\"; delete seen} /^[[:space:]]+[0-9]+x[0-9]+@/{m=$1; if($0~/\\([^)]*current[^)]*\\)/) cur=m; if(!(m in seen)){seen[m]=1; modes=modes (modes==\"\"?\"\":\",\") m}} /Scale:/{scale=$2} END{if(name!=\"\")printf \"%s^%s^%s^%s;\",name,cur,scale,modes}')
 				elif [[ -n \"$HYPRLAND_INSTANCE_SIGNATURE\" ]]; then
@@ -1884,6 +1898,7 @@ ShellRoot {
 					if (isFocusTarget && (root.centerMode === "calendar" || root.centerMode === "system") && !root.hasTextPrompt) autoCloseTimer.restart()
 				}
 			}
+			function sideMargin(w) { return Math.max(0, Math.min(scrW - w - pad * 2, Math.round((scrW + centerActiveW) / 2) + 10 - pad)) }
 			function grabKeyboardNow() {
 				if (!isFocusTarget) return
 				if (root.centerMode === "launcher" && !launcherSearchInput.activeFocus) launcherSearchInput.forceActiveFocus()
@@ -1913,21 +1928,18 @@ ShellRoot {
 				WlrLayershell.layer: islandWin.islandOnOverlay ? WlrLayer.Overlay : WlrLayer.Top; WlrLayershell.namespace: "waybar"
 				anchors.right: true
 				margins.top: 8 - islandWin.pad
-				margins.right: Math.max(0, Math.min(islandWin.scrW - 40 - islandWin.pad * 2, Math.round((islandWin.scrW + islandWin.centerActiveW) / 2) + 10 - islandWin.pad))
+				margins.right: islandWin.sideMargin(40)
 				implicitWidth: 40 + islandWin.pad * 2
 				implicitHeight: 40 + islandWin.pad * 2
-				onVisibleChanged: { if (visible && root.animMs > 0 && !root.screenLocked) leftCompactFadeAnim.restart(); else leftCompactPill.opacity = 1.0 }
+				onVisibleChanged: leftCompactPill.playFadeIn(visible)
 
 				QsShadow { target: leftCompactPill; targetRadius: leftCompactPill.radius }
-				Rectangle {
-					id: leftCompactPill; anchors { fill: parent; margins: islandWin.pad }
-					radius: 20; color: root.withAlpha(root.bg, root.panelAlpha); clip: true
+				QsPill {
+					id: leftCompactPill; anchors { fill: parent; margins: islandWin.pad } fadeOnShow: true
 					border.width: islandWin.hasMedia ? 0 : 1
 					border.color: leftCompactHover.hovered ? root.color4 : root.withAlpha(root.color4, 0.6)
-					Behavior on border.color { ColorAnimation { duration: root.hoverMs } }
-					NumberAnimation { id: leftCompactFadeAnim; target: leftCompactPill; property: "opacity"; from: 0.45; to: 1.0; duration: Math.round(root.animMs * 0.55); easing.type: Easing.OutCubic }
 					QsWinHover { id: leftCompactHover; track: leftCompactWin.visible }
-					MouseArea { anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton; onWheel: wheel => { root.wsExpanded = true; wsCollapseTimer.restart(); root.focusWorkspace(Math.max(1, root.lastActiveWs + (wheel.angleDelta.y > 0 ? -1 : 1))) } }
+					MouseArea { anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton; onWheel: wheel => root.stepWorkspace(wheel.angleDelta.y > 0 ? -1 : 1) }
 					QsText { anchors.centerIn: parent; visible: !islandWin.hasMedia; text: root.lastActiveWs.toString(); color: root.color4; font.pixelSize: 14; font.bold: true }
 					Loader {
 						anchors.fill: parent; active: islandWin.hasMedia; visible: islandWin.hasMedia
@@ -1945,18 +1957,16 @@ ShellRoot {
 				WlrLayershell.layer: islandWin.islandOnOverlay ? WlrLayer.Overlay : WlrLayer.Top; WlrLayershell.namespace: "waybar"
 				anchors.right: true
 				margins.top: 8 - islandWin.pad
-				margins.right: Math.max(0, Math.min(islandWin.scrW - islandWin.wsStripW - islandWin.pad * 2, Math.round((islandWin.scrW + islandWin.centerActiveW) / 2) + 10 - islandWin.pad))
+				margins.right: islandWin.sideMargin(islandWin.wsStripW)
 				implicitWidth: islandWin.wsStripW + islandWin.pad * 2
 				implicitHeight: 40 + islandWin.pad * 2
 
 				QsShadow { target: leftWsPill; targetRadius: leftWsPill.radius }
-				Rectangle {
+				QsPill {
 					id: leftWsPill; anchors { fill: parent; margins: islandWin.pad }
-					radius: 20; color: root.withAlpha(root.bg, root.panelAlpha); clip: true
-					border.width: 1; border.color: root.color4
 					opacity: leftWsTrans.isClosingToEmpty ? leftWsTrans.viewOpacity : 1.0
 					QsWinHover { id: leftWsHover; track: leftWsWin.visible }
-					MouseArea { anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton; onWheel: wheel => { root.wsExpanded = true; wsCollapseTimer.restart(); root.focusWorkspace(Math.max(1, root.lastActiveWs + (wheel.angleDelta.y > 0 ? -1 : 1))) } }
+					MouseArea { anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton; onWheel: wheel => root.stepWorkspace(wheel.angleDelta.y > 0 ? -1 : 1) }
 					QsViewTransition {
 						id: leftWsTrans; anchors.fill: parent
 						emptyKey: ""; targetKey: (islandWin.liveLeftMode === "ws" && leftMediaTrans.activeKey === "") ? "ws" : ""; instant: root.screenLocked
@@ -1970,11 +1980,12 @@ ShellRoot {
 									required property int idx; required property bool active; required property bool occupied
 									property color wsAccent: occupied ? root.color2 : root.color4
 									implicitWidth: 26; implicitHeight: 26; radius: 8
-									color: active ? root.color4 : (wsMouse.containsMouse ? wsAccent : (occupied ? root.withAlpha(root.color2, 0.25) : root.subtleFill))
+									color: active ? root.color4 : (wsHover.hovered ? wsAccent : (occupied ? root.withAlpha(root.color2, 0.25) : root.subtleFill))
 									border.width: occupied && !active ? 1 : 0; border.color: root.color2
 									Behavior on color { ColorAnimation { duration: root.hoverMs } }
-									QsText { anchors.centerIn: parent; text: wsBtn.idx.toString(); color: (wsBtn.active || wsMouse.containsMouse) ? root.bg : (wsBtn.occupied ? root.color2 : root.color8); font.bold: true; Behavior on color { ColorAnimation { duration: root.hoverMs } } }
-									MouseArea { id: wsMouse; anchors.fill: parent; enabled: !leftWsTrans.isExiting; hoverEnabled: enabled; onClicked: root.focusWorkspace(wsBtn.idx) }
+									QsText { anchors.centerIn: parent; text: wsBtn.idx.toString(); color: (wsBtn.active || wsHover.hovered) ? root.bg : (wsBtn.occupied ? root.color2 : root.color8); font.bold: true; Behavior on color { ColorAnimation { duration: root.hoverMs } } }
+									QsWinHover { id: wsHover; track: leftWsWin.visible && !leftWsTrans.isExiting }
+									MouseArea { id: wsMouse; anchors.fill: parent; enabled: !leftWsTrans.isExiting; onClicked: root.focusWorkspace(wsBtn.idx) }
 								}
 							}
 						}
@@ -1988,18 +1999,17 @@ ShellRoot {
 				WlrLayershell.layer: islandWin.islandOnOverlay ? WlrLayer.Overlay : WlrLayer.Top; WlrLayershell.namespace: "waybar"
 				anchors.right: true
 				margins.top: 8 - islandWin.pad
-				margins.right: Math.max(0, Math.min(islandWin.scrW - 330 - islandWin.pad * 2, Math.round((islandWin.scrW + islandWin.centerActiveW) / 2) + 10 - islandWin.pad))
+				margins.right: islandWin.sideMargin(330)
 				implicitWidth: 330 + islandWin.pad * 2
 				implicitHeight: 150 + islandWin.pad * 2
 				onVisibleChanged: root.mediaCardOpen = visible
 
 				QsShadow { target: leftMediaPill; targetRadius: leftMediaPill.radius }
-				Rectangle {
+				QsPill {
 					id: leftMediaPill; anchors { fill: parent; margins: islandWin.pad }
-					radius: 20; color: root.withAlpha(root.bg, root.panelAlpha); border.width: 2; border.color: root.color4; clip: true
-					opacity: leftMediaTrans.isClosingToEmpty ? leftMediaTrans.viewOpacity : 1.0
+					border.width: 2; opacity: leftMediaTrans.isClosingToEmpty ? leftMediaTrans.viewOpacity : 1.0
 					QsWinHover { id: leftMediaHover; track: leftMediaWin.visible }
-					MouseArea { anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton; onWheel: wheel => { root.wsExpanded = true; wsCollapseTimer.restart(); root.focusWorkspace(Math.max(1, root.lastActiveWs + (wheel.angleDelta.y > 0 ? -1 : 1))) } }
+					MouseArea { anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton; onWheel: wheel => root.stepWorkspace(wheel.angleDelta.y > 0 ? -1 : 1) }
 					QsViewTransition {
 						id: leftMediaTrans; anchors.fill: parent
 						emptyKey: ""; targetKey: (islandWin.liveLeftMode === "media" && leftWsTrans.activeKey === "") ? "media" : ""; instant: root.screenLocked
@@ -2044,22 +2054,18 @@ ShellRoot {
 				margins.top: 8 - islandWin.pad
 				implicitWidth: Math.max(40, centerCompactPill.compactW) + islandWin.pad * 2
 				implicitHeight: 40 + islandWin.pad * 2
-				onVisibleChanged: { if (visible && root.animMs > 0 && !root.screenLocked) centerCompactFadeAnim.restart(); else centerCompactPill.opacity = 1.0 }
+				onVisibleChanged: centerCompactPill.playFadeIn(visible)
 
 				QsShadow { target: centerCompactPill; targetRadius: centerCompactPill.radius }
-				Rectangle {
-					id: centerCompactPill; anchors { fill: parent; margins: islandWin.pad }
+				QsPill {
+					id: centerCompactPill; anchors { fill: parent; margins: islandWin.pad } fadeOnShow: true
 					TextMetrics {
 						id: compactClockMetrics
 						font.family: "JetBrainsMono Nerd Font"; font.pixelSize: 13; font.bold: true
 						text: root.timeStr + root.dateStr + root.weatherShort
 					}
 					property int compactW: Math.max(120, Math.ceil(Math.max(compactClockMetrics.advanceWidth, compactClockMetrics.boundingRect.width)) + 44 + (notifServer.trackedNotifications.values.length > 0 ? 15 : 0))
-					radius: 20; color: root.withAlpha(root.bg, root.panelAlpha); clip: true
-					border.width: 1
 					border.color: centerCompactHover.hovered ? root.color4 : root.withAlpha(root.color4, 0.6)
-					Behavior on border.color { ColorAnimation { duration: root.hoverMs } }
-					NumberAnimation { id: centerCompactFadeAnim; target: centerCompactPill; property: "opacity"; from: 0.45; to: 1.0; duration: Math.round(root.animMs * 0.55); easing.type: Easing.OutCubic }
 					QsWinHover {
 						id: centerCompactHover; track: centerWin.visible
 						onHoveredChanged: {
@@ -2103,7 +2109,7 @@ ShellRoot {
 				onVisibleChanged: { if (visible && islandWin.isFocusTarget && (root.centerMode === "launcher" || root.hasTextPrompt)) focusTimer1.restart() }
 
 				QsShadow { target: centerPill; targetRadius: centerPill.radius }
-				Rectangle {
+				QsPill {
 					id: centerPill; anchors { fill: parent; margins: islandWin.pad }
 					property string targetKey: islandWin.centerTargetKey
 					property string expandedKey: centerTrans.activeKey
@@ -2118,15 +2124,13 @@ ShellRoot {
 					property real targetH: (isLauncherOpen || isOverviewOpen) ? 392 : (expandedKey !== "" ? Math.max(40, panelLoader.item ? panelLoader.item.contentH : 260) : 40)
 					onIsHoverPreviewChanged: root.hoverPreviewActive = isHoverPreview
 					onIsLauncherOpenChanged: { if (islandWin.isFocusTarget) root.keepLauncherModel = isLauncherOpen }
-					radius: 20; color: root.withAlpha(root.bg, root.panelAlpha); clip: true
 					border.width: (isCalOpen || isSysOpen || isLauncherOpen || isOverviewOpen) ? 2 : 1.5
-					border.color: root.color4
 					opacity: centerTrans.isClosingToEmpty ? centerTrans.viewOpacity : 1.0
 					QsWinHover { id: centerPanelHover; track: centerPanelWin.visible }
 					MouseArea {
 						anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
 						onClicked: mouse => {
-							if (root.hasTextPrompt) { root.weatherLocPrompt = false; root.eventInputActive = false; root.wifiPromptSsid = ""; return }
+							if (root.hasTextPrompt) { root.clearSubState(); return }
 							if (mouse.button === Qt.RightButton && centerPill.isCalOrPrev) root.setPanel("system")
 						}
 					}
@@ -2178,7 +2182,7 @@ ShellRoot {
 										if (mouse.button === Qt.RightButton) root.setPanel("system", true)
 										else if (mouse.button === Qt.MiddleButton) root.setPanel("launcher", true)
 										else if (centerPill.isHoverPreview) root.setPanel("calendar")
-										else if (centerPill.isCalOpen && root.calSubmenu === "day") { root.calSubmenu = ""; root.weatherLocPrompt = false; root.eventInputActive = false }
+										else if (centerPill.isCalOpen && root.calSubmenu === "day") { root.calSubmenu = ""; root.clearSubState() }
 										else root.setPanel("calendar", true)
 									}
 								}
@@ -2205,11 +2209,7 @@ ShellRoot {
 						emptyKey: ""; targetKey: centerPill.targetKey; instant: root.screenLocked
 						slideY: -10; scaleFrom: 0.97
 						onSettled: k => {
-							if (k === "" && root.centerMode === "none") {
-								root.sysSubmenu = ""; root.calSubmenu = ""
-								let d = new Date()
-								if (root.calMonth !== d.getMonth() || root.calYear !== d.getFullYear()) { root.calMonth = d.getMonth(); root.calYear = d.getFullYear(); root.selectedDateIso = root.todayIso; root.updateCalendar() }
-							}
+							if (k === "" && root.centerMode === "none") { root.sysSubmenu = ""; root.calSubmenu = ""; root.resetCalendarToToday(false) }
 						}
 						Loader {
 							id: panelLoader; anchors.fill: parent
@@ -2321,7 +2321,6 @@ ShellRoot {
 									active: centerPill.isCalOpen && calSubTrans.activeKey === "" && notifServer.trackedNotifications.values.length > 0
 									sourceComponent: Component {
 								ColumnLayout {
-									visible: centerPill.isCalOpen && calSubTrans.activeKey === "" && notifServer.trackedNotifications.values.length > 0
 									Layout.fillWidth: true; spacing: 6
 									RowLayout {
 										Layout.fillWidth: true
@@ -2353,8 +2352,7 @@ ShellRoot {
 									sourceComponent: Component {
 								// Day Submenu (Appointments + Location + Weather Info + Weekly Forecast)
 								ColumnLayout {
-									id: daySubCol; visible: centerPill.isCalOpen && calSubTrans.activeKey === "day"
-									Layout.fillWidth: true; spacing: 8
+									id: daySubCol; Layout.fillWidth: true; spacing: 8
 									property bool isToday: root.selectedDateIso === root.todayIso
 									property var dayData: root.weatherDays[root.selectedDateIso] || null
 									property var dayEvs: root.calEvents[root.selectedDateIso] || []
@@ -2542,19 +2540,36 @@ ShellRoot {
 								}
 							}
 							Component {
+								id: sysSliderDelegate
+									QsBar {
+										required property string modelData; interactive: true
+										property bool isMuted: modelData === "sound" ? root.outMuted : (modelData === "mic" ? root.micMuted : false)
+										property bool isNight: modelData === "display" && root.nightLightOn
+										pct: modelData === "display" ? root.brightnessPct : (modelData === "sound" ? root.outVolPct : root.micVolPct)
+										icon: modelData === "display" ? (isNight ? "󰖔" : "󰃠") : (modelData === "sound" ? (isMuted ? "󰖁" : (root.isHeadphones ? "󰋋" : "󰕾")) : (isMuted ? "󰍭" : (root.isHeadsetMic ? "󰋎" : "󰍬")))
+										label: modelData === "display" ? (isNight ? "Display • Night Light" : "Display") : (modelData === "sound" ? "Sound" : "Mic")
+										rightText: isMuted ? "Mute" : (pct + "%"); accentCol: isMuted ? root.color8 : root.color4
+										iconBg: isMuted ? root.withAlpha(root.color1, 0.22) : (isNight ? root.withAlpha(root.color2, 0.25) : root.subtleFill); iconFg: isMuted ? root.color1 : (isNight ? root.color2 : root.color4)
+										function setRatio(r) { let cl = Math.max(0, Math.min(1, r)) * 100; if (modelData === "display") root.setBrightness(cl, false); else root.setAudioVol(modelData === "mic", cl) }
+										onIconClicked: btn => { if (btn === Qt.RightButton) root.openSubmenu(modelData); else if (modelData === "display") { root.nightLightOn = !root.nightLightOn; nightLightApplyTimer.stop(); root.applyNightLight() } else root.toggleAudioMute(modelData === "mic") }
+										onBarPressed: (btn, r) => { if (btn === Qt.RightButton || r < 0) { if (sysTrans.activeKey === "") root.openSubmenu(modelData) } else setRatio(r) }
+										onBarMoved: r => setRatio(r)
+									}
+							}
+							Component {
 								id: sysMainComp
 								ColumnLayout {
 									spacing: 6
 								// QuickTiles Grid
 								GridLayout {
-									visible: sysTrans.activeKey === ""; Layout.fillWidth: true; columns: 2; uniformCellWidths: true; rowSpacing: 8; columnSpacing: 8
+									Layout.fillWidth: true; columns: 2; uniformCellWidths: true; rowSpacing: 8; columnSpacing: 8
 									Repeater {
-										model: sysTrans.activeKey === "" ? [
+										model: [
 											{ "key": "net", "title": "Network", "icon": root.ethConnected ? "󰈀" : (root.wifiEnabled ? "󰤨" : "󰤭"), "sub": root.netName, "act": root.ethConnected || (root.wifiEnabled && root.netName !== "Offline"), "col": root.color4, "scol": root.color8 },
 											{ "key": "bt", "title": "Bluetooth", "icon": "", "sub": root.btName, "act": root.btEnabled, "col": root.color4, "scol": root.color8 },
 											{ "key": "tray", "title": "App Tray", "icon": SystemTray.items.values.length.toString(), "sub": SystemTray.items.values.length > 0 ? (SystemTray.items.values.length + " active") : "Empty", "act": SystemTray.items.values.length > 0, "col": root.color4, "scol": root.color8 },
 											{ "key": "battery", "title": root.hasBattery ? "Battery" : "Power", "icon": root.hasBattery ? (root.batCharging ? "󰂄" : (root.onBattery ? "󰁹" : "󰚥")) : "󰚥", "sub": root.hasBattery ? (root.batPct + "% • " + (root.batCharging ? "Charging" : (root.onBattery ? root.pwrProfileLabel(root.pwrCfg.bat.profile) : "AC • " + root.pwrProfileLabel(root.pwrCfg.ac.profile)))) : (root.pwrProfileLabel(root.pwrCfg.ac.profile) + " • AC"), "act": true, "col": root.withAlpha(root.color2, 0.25), "scol": root.color2 }
-										] : []
+										]
 										QsTile {
 											required property var modelData; Layout.preferredWidth: 1; implicitHeight: 54; splitIconClick: modelData.key === "net" || modelData.key === "bt"
 											icon: modelData.icon; title: modelData.title; sub: modelData.sub; active: modelData.act; accentCol: modelData.col; subCol: modelData.scol
@@ -2567,7 +2582,7 @@ ShellRoot {
 
 								// Recorder, Screenshot, Appearance, System Info & Power Row
 								RowLayout {
-									visible: sysTrans.activeKey === ""; Layout.fillWidth: true; spacing: 8
+									Layout.fillWidth: true; spacing: 8
 									QsCard {
 										implicitHeight: 48
 										hovered: recCardMouse.containsMouse || recBtnMouse.containsMouse || shotMouse.containsMouse
@@ -2607,24 +2622,7 @@ ShellRoot {
 								}
 
 								// Display, Sound & Mic Sliders
-								Repeater {
-									model: ["display", "sound", "mic"]
-									QsBar {
-										required property string modelData; interactive: true
-										visible: sysTrans.activeKey === "" || (modelData !== "display" && sysTrans.activeKey === modelData)
-										property bool isMuted: modelData === "sound" ? root.outMuted : (modelData === "mic" ? root.micMuted : false)
-										property bool isNight: modelData === "display" && root.nightLightOn
-										pct: modelData === "display" ? root.brightnessPct : (modelData === "sound" ? root.outVolPct : root.micVolPct)
-										icon: modelData === "display" ? (isNight ? "󰖔" : "󰃠") : (modelData === "sound" ? (isMuted ? "󰖁" : (root.isHeadphones ? "󰋋" : "󰕾")) : (isMuted ? "󰍭" : (root.isHeadsetMic ? "󰋎" : "󰍬")))
-										label: modelData === "display" ? (isNight ? "Display • Night Light" : "Display") : (modelData === "sound" ? "Sound" : "Mic")
-										rightText: isMuted ? "Mute" : (pct + "%"); accentCol: isMuted ? root.color8 : root.color4
-										iconBg: isMuted ? root.withAlpha(root.color1, 0.22) : (isNight ? root.withAlpha(root.color2, 0.25) : root.subtleFill); iconFg: isMuted ? root.color1 : (isNight ? root.color2 : root.color4)
-										function setRatio(r) { let cl = Math.max(0, Math.min(1, r)) * 100; if (modelData === "display") root.setBrightness(cl, false); else root.setAudioVol(modelData === "mic", cl) }
-										onIconClicked: btn => { if (btn === Qt.RightButton) root.openSubmenu(modelData); else if (modelData === "display") { root.nightLightOn = !root.nightLightOn; nightLightApplyTimer.stop(); root.applyNightLight() } else root.toggleAudioMute(modelData === "mic") }
-										onBarPressed: (btn, r) => { if (btn === Qt.RightButton || r < 0) { if (sysTrans.activeKey === "") root.openSubmenu(modelData) } else setRatio(r) }
-										onBarMoved: r => setRatio(r)
-									}
-								}
+								Repeater { model: ["display", "sound", "mic"]; delegate: sysSliderDelegate }
 								}
 							}
 							Component {
@@ -2633,17 +2631,16 @@ ShellRoot {
 									spacing: 6
 								// Appearance Submenu (UI Blur, Animations, Animated Wallpapers)
 								GridLayout {
-									visible: sysTrans.activeKey === "appearance"; Layout.fillWidth: true; columns: 2; uniformCellWidths: true; rowSpacing: 8; columnSpacing: 8
+									Layout.fillWidth: true; columns: 2; uniformCellWidths: true; rowSpacing: 8; columnSpacing: 8
 									Repeater {
-										model: sysTrans.activeKey === "appearance" ? [
+										model: [
 											{ "key": "blur", "title": "UI Blur", "icon": "󰂵", "sub": root.isVM ? "Disabled in VM" : (root.blurActive ? "Glass Active" : "Solid Off"), "on": root.blurActive, "col": root.color5 },
 											{ "key": "anim", "title": "Animations", "icon": "󰠠", "sub": root.animActive ? ("Smooth (" + root.cfgIslandAnimMs + "ms)") : "Instant (0ms)", "on": root.animActive, "col": root.color4 }
-										] : []
+										]
 										QsTile { required property var modelData; Layout.preferredWidth: 1; implicitHeight: 54; icon: modelData.icon; title: modelData.title; sub: modelData.sub; active: modelData.on; accentCol: modelData.col; onTileClicked: { if (modelData.key === "blur") root.toggleUiBlur(); else root.toggleUiAnimations() } }
 									}
 								}
 								QsTile {
-									visible: sysTrans.activeKey === "appearance"
 									icon: root.animWallpapers ? "󰕧" : "󰸉"; title: "Animated Wallpapers"
 									sub: root.wallSwitching ? "Switching wallpaper..." : (root.animWallpapers ? (root.shouldPlayAnimation ? "Playing (day_animated / night_animated)" : "Paused (Fullscreen / Standby)") : "Off • Static Power Saving (day / night)")
 									extra: "Loaded: " + root.wallpaperLabel; active: root.animWallpapers; accentCol: root.color4
@@ -2654,11 +2651,9 @@ ShellRoot {
 							}
 							Component {
 								id: sysBatteryComp
-								ColumnLayout {
-									spacing: 6
 								// Battery & Power Submenu (Display-Style Flat Cards)
 								QsScrollCol {
-									visible: sysTrans.activeKey === "battery"; maxHeight: 440; spacing: 8
+									maxHeight: 440; spacing: 8
 									QsMetricCard {
 										visible: root.hasBattery
 										icon: root.batCharging ? "󰂄" : (root.onBattery ? "󰁹" : "󰚥")
@@ -2668,10 +2663,10 @@ ShellRoot {
 										minBound: 0; maxBound: 100; autoScale: false; history: root.batHistory; accentCol: root.color2
 									}
 									Repeater {
-										model: sysTrans.activeKey === "battery" ? (root.hasBattery ? [
+										model: root.hasBattery ? [
 											{ "key": "bat", "title": "On Battery", "icon": "󰁹", "active": root.onBattery, "col": root.color3 },
 											{ "key": "ac", "title": "On AC Power", "icon": "󰚥", "active": !root.onBattery, "col": root.color2 }
-										] : [{ "key": "ac", "title": "On AC Power", "icon": "󰚥", "active": true, "col": root.color2 }]) : []
+										] : [{ "key": "ac", "title": "On AC Power", "icon": "󰚥", "active": true, "col": root.color2 }]
 										QsCard {
 											id: pwrCard; required property var modelData
 											property string srcKey: modelData.key
@@ -2723,7 +2718,6 @@ ShellRoot {
 										}
 									}
 								}
-								}
 							}
 							Component {
 								id: sysRecComp
@@ -2731,11 +2725,11 @@ ShellRoot {
 									spacing: 6
 								// Screen Recorder Controls
 								Repeater {
-									model: sysTrans.activeKey === "rec" ? [
+									model: [
 										{ "key": "sys", "icon": "󰕾", "title": "Record System Audio", "sub": root.recSysAudio ? "Enabled • Desktop Audio" : "Muted", "on": root.recSysAudio, "col": root.color4, "scol": root.recSysAudio ? root.color4 : root.color8 },
 										{ "key": "mic", "icon": "󰍬", "title": "Record Microphone", "sub": root.recMicAudio ? "Enabled • Voice Input" : "Muted", "on": root.recMicAudio, "col": root.color4, "scol": root.recMicAudio ? root.color4 : root.color8 },
 										{ "key": "area", "icon": "󰩭", "title": "Select Screen Region (slurp)", "sub": root.recAreaSelect ? "Custom Area Selection" : "Full Screen Recording", "on": root.recAreaSelect, "col": root.color4, "scol": root.recAreaSelect ? root.color4 : root.color8 }
-									] : []
+									]
 									QsTile {
 										required property var modelData
 										icon: modelData.icon; title: modelData.title; sub: modelData.sub; active: modelData.on; accentCol: modelData.col; subCol: modelData.scol
@@ -2750,44 +2744,26 @@ ShellRoot {
 									spacing: 6
 								// System Info Graphs, Storage & Kernel Footer
 								Repeater {
-									model: sysTrans.activeKey === "cpu" ? [
+									model: [
 										{ "icon": "󰻠", "title": root.cpuModel, "sub": "load " + root.cpuLoad + " • " + root.cpuThreads, "val": root.cpuUsage + "%", "time": "last 60 s", "unit": "%", "min": 0, "max": 100, "auto": true, "hist": root.cpuHistory, "col": root.color4 },
 										{ "icon": "󰔏", "title": "Temperature", "sub": root.cpuTemp < 55 ? "Cool • Optimal" : (root.cpuTemp < 75 ? "Normal Load" : "High Thermal"), "val": root.cpuTemp + " °C", "time": "last 60 s", "unit": "°C", "min": 25, "max": 95, "auto": false, "hist": root.tempHistory, "col": root.cpuTemp >= 75 ? root.color1 : root.color3 },
 										{ "icon": "󰍛", "title": "Memory", "sub": root.ramInfo + " • " + root.ramSlotsInfo, "val": root.ramPct + "%", "time": "last 60 s", "unit": "%", "min": 0, "max": 100, "auto": true, "hist": root.ramHistory, "col": root.color2 }
-									] : []
+									]
 									QsMetricCard { required property var modelData; icon: modelData.icon; title: modelData.title; sub: modelData.sub; valueText: modelData.val; timeLabel: modelData.time; unitSuffix: modelData.unit; minBound: modelData.min; maxBound: modelData.max; autoScale: modelData.auto; history: modelData.hist; accentCol: modelData.col }
 								}
-								QsBar { visible: sysTrans.activeKey === "cpu"; icon: "󰋊"; label: "Root (/) • " + root.diskRootInfo; pct: root.diskRootPct; accentCol: root.color6 }
-								QsTile { visible: sysTrans.activeKey === "cpu"; interactive: false; icon: "󰌽"; iconFg: root.color4; title: "Kernel: " + root.kernelVer + "  •  Up: " + root.uptimeStr; sub: "Secondary Drive: " + root.diskSecInfo; subCol: root.color8 }
+								QsBar { icon: "󰋊"; label: "Root (/) • " + root.diskRootInfo; pct: root.diskRootPct; accentCol: root.color6 }
+								QsTile { interactive: false; icon: "󰌽"; iconFg: root.color4; title: "Kernel: " + root.kernelVer + "  •  Up: " + root.uptimeStr; sub: "Secondary Drive: " + root.diskSecInfo; subCol: root.color8 }
 								}
 							}
 							Component {
 								id: sysAudioComp
 								ColumnLayout {
 									spacing: 6
-								// Display, Sound & Mic Sliders
-								Repeater {
-									model: [sysTrans.activeKey]
-									QsBar {
-										required property string modelData; interactive: true
-										visible: sysTrans.activeKey === "" || (modelData !== "display" && sysTrans.activeKey === modelData)
-										property bool isMuted: modelData === "sound" ? root.outMuted : (modelData === "mic" ? root.micMuted : false)
-										property bool isNight: modelData === "display" && root.nightLightOn
-										pct: modelData === "display" ? root.brightnessPct : (modelData === "sound" ? root.outVolPct : root.micVolPct)
-										icon: modelData === "display" ? (isNight ? "󰖔" : "󰃠") : (modelData === "sound" ? (isMuted ? "󰖁" : (root.isHeadphones ? "󰋋" : "󰕾")) : (isMuted ? "󰍭" : (root.isHeadsetMic ? "󰋎" : "󰍬")))
-										label: modelData === "display" ? (isNight ? "Display • Night Light" : "Display") : (modelData === "sound" ? "Sound" : "Mic")
-										rightText: isMuted ? "Mute" : (pct + "%"); accentCol: isMuted ? root.color8 : root.color4
-										iconBg: isMuted ? root.withAlpha(root.color1, 0.22) : (isNight ? root.withAlpha(root.color2, 0.25) : root.subtleFill); iconFg: isMuted ? root.color1 : (isNight ? root.color2 : root.color4)
-										function setRatio(r) { let cl = Math.max(0, Math.min(1, r)) * 100; if (modelData === "display") root.setBrightness(cl, false); else root.setAudioVol(modelData === "mic", cl) }
-										onIconClicked: btn => { if (btn === Qt.RightButton) root.openSubmenu(modelData); else if (modelData === "display") { root.nightLightOn = !root.nightLightOn; nightLightApplyTimer.stop(); root.applyNightLight() } else root.toggleAudioMute(modelData === "mic") }
-										onBarPressed: (btn, r) => { if (btn === Qt.RightButton || r < 0) { if (sysTrans.activeKey === "") root.openSubmenu(modelData) } else setRatio(r) }
-										onBarMoved: r => setRatio(r)
-									}
-								}
+								Repeater { model: (sysTrans.activeKey === "sound" || sysTrans.activeKey === "mic") ? [sysTrans.activeKey] : []; delegate: sysSliderDelegate }
 
 								// Audio Devices Submenu
 								ColumnLayout {
-									visible: sysTrans.activeKey === "sound" || sysTrans.activeKey === "mic"; Layout.fillWidth: true; spacing: 6
+									Layout.fillWidth: true; spacing: 6
 									QsText { text: "Available Devices"; color: root.color8; font.pixelSize: 11; font.bold: true }
 									QsScrollCol {
 										maxHeight: 340; spacing: 6
@@ -2801,15 +2777,13 @@ ShellRoot {
 							}
 							Component {
 								id: sysDisplayComp
-								ColumnLayout {
-									spacing: 6
 								// Display Submenu
 								ColumnLayout {
-									visible: sysTrans.activeKey === "display"; Layout.fillWidth: true; spacing: 8
+									spacing: 8
 									QsScrollCol {
 										maxHeight: 360; spacing: 8
 										Repeater {
-											model: sysTrans.activeKey === "display" ? root.monitorsList : []
+											model: root.monitorsList
 											QsCard {
 												id: monCard; required property var modelData; required property int index
 												implicitHeight: monCardCol.implicitHeight + 16
@@ -2853,32 +2827,26 @@ ShellRoot {
 										onBarMoved: r => setKelvin(r)
 									}
 								}
-								}
 							}
 							Component {
 								id: sysTrayComp
-								ColumnLayout {
-									spacing: 6
 								// System Tray Submenu
 								QsScrollCol {
-									visible: sysTrans.activeKey === "tray"; maxHeight: 400; spacing: 6
+									maxHeight: 400; spacing: 6
 									QsCard { visible: SystemTray.items.values.length === 0; implicitHeight: 44; radius: 12; QsText { anchors.centerIn: parent; text: "No applications in System Tray"; color: root.color8 } }
 									Repeater {
-										model: sysTrans.activeKey === "tray" ? SystemTray.items.values : []
+										model: SystemTray.items.values
 										QsTile { id: traySubCard; required property var modelData; implicitHeight: 46; radius: 12; iconSource: modelData.icon; title: modelData.title || modelData.tooltipTitle || modelData.id || "Tray App"; rightText: modelData.hasMenu ? "Menu / Open" : "Open"; onTileClicked: btn => root.activateTrayItem(modelData, centerPanelWin, traySubCard, btn) }
 									}
-								}
 								}
 							}
 							Component {
 								id: sysWirelessComp
-								ColumnLayout {
-									spacing: 6
-									function focusPrompt() { if (root.wifiPromptSsid !== "") wifiPromptBox.focusInput() }
-									Connections { target: root; function onWifiPromptSsidChanged() { wifiPromptBox.clearText() } }
 								// Network & Bluetooth Submenu
 								QsScrollCol {
-									id: wirelessCol; visible: sysTrans.activeKey === "net" || sysTrans.activeKey === "bt"; maxHeight: 420; spacing: 8
+									id: wirelessCol; maxHeight: 420; spacing: 8
+									function focusPrompt() { if (root.wifiPromptSsid !== "") wifiPromptBox.focusInput() }
+									Connections { target: root; function onWifiPromptSsidChanged() { wifiPromptBox.clearText() } }
 									property bool isNet: sysTrans.activeKey === "net"
 									onIsNetChanged: contentY = 0
 									property bool hasHw: isNet ? root.hasWifiHw : root.hasBtAdapter
@@ -2933,7 +2901,7 @@ ShellRoot {
 										onSubmitted: val => { if (val !== "") root.runAndPoll("nmcli dev wifi connect " + root.shQuote(root.wifiPromptSsid) + " password " + root.shQuote(val)); root.wifiPromptSsid = "" }
 									}
 									Repeater {
-										model: wirelessCol.visible ? wirelessCol.devList : []
+										model: wirelessCol.devList
 										QsCard {
 											id: devCard; required property var modelData
 											property bool isExpanded: root.expandedDevInfo === modelData.id
@@ -2971,20 +2939,16 @@ ShellRoot {
 										}
 									}
 								}
-								}
 							}
 							Component {
 								id: sysPowerComp
-								ColumnLayout {
-									spacing: 6
 								// Power Menu Submenu
 								ColumnLayout {
-									visible: sysTrans.activeKey === "power"; Layout.fillWidth: true; spacing: 6
+									spacing: 6
 									Repeater {
-										model: sysTrans.activeKey === "power" ? [{ "icon": "󰑐", "label": "Reboot System", "act": "reboot" }, { "icon": "󰤄", "label": "Suspend", "act": "suspend" }, { "icon": "󰒲", "label": "Hibernate", "act": "hibernate" }, { "icon": "󰌾", "label": "Lock Screen", "act": "lock" }, { "icon": "󰍃", "label": "Log Out", "act": "logout" }] : []
+										model: [{ "icon": "󰑐", "label": "Reboot System", "act": "reboot" }, { "icon": "󰤄", "label": "Suspend", "act": "suspend" }, { "icon": "󰒲", "label": "Hibernate", "act": "hibernate" }, { "icon": "󰌾", "label": "Lock Screen", "act": "lock" }, { "icon": "󰍃", "label": "Log Out", "act": "logout" }]
 										QsTile { required property var modelData; visible: modelData.act !== "hibernate" || root.canHibernate; implicitHeight: 46; icon: modelData.icon; iconFg: root.color4; title: modelData.label; onTileClicked: root.execPower(modelData.act) }
 									}
-								}
 								}
 							}
 						}
@@ -2998,13 +2962,13 @@ ShellRoot {
 				WlrLayershell.layer: islandWin.islandOnOverlay ? WlrLayer.Overlay : WlrLayer.Top; WlrLayershell.namespace: "waybar"
 				anchors.left: true
 				margins.top: 8 - islandWin.pad
-				margins.left: Math.max(0, Math.min(islandWin.scrW - 40 - islandWin.pad * 2, Math.round((islandWin.scrW + islandWin.centerActiveW) / 2) + 10 - islandWin.pad))
+				margins.left: islandWin.sideMargin(40)
 				implicitWidth: 40 + islandWin.pad * 2
 				implicitHeight: 40 + islandWin.pad * 2
 
 				QsShadow { target: rightOsdPill; targetRadius: rightOsdPill.radius }
-				Rectangle {
-					id: rightOsdPill; anchors { top: parent.top; topMargin: islandWin.pad; left: parent.left; leftMargin: islandWin.pad } width: 40; height: 40; radius: 20
+				QsPill {
+					id: rightOsdPill; anchors { fill: parent; margins: islandWin.pad } border.width: 0
 					property color osdAccent: root.osdMode === "mic" ? root.color2 : (root.osdMode === "brightness" ? root.color3 : root.color4)
 					property bool isMutedNow: (root.osdMode === "volume" && root.outMuted) || (root.osdMode === "mic" && root.micMuted)
 					color: rightHover.hovered ? osdAccent : root.withAlpha(root.bg, root.panelAlpha)
@@ -3032,30 +2996,36 @@ ShellRoot {
 			required property var modelData
 			Variants {
 				model: [0, 1, 2, 3]
-				PanelWindow {
+				QsLayerWin {
 					id: nsWin
-					required property var modelData
+					targetScreen: notifScope.modelData
 					property int slotIdx: Number(modelData)
 					property int popPad: (root.isHyprland && !root.blurActive) ? 12 : 0
 					property var notifObj: slotIdx < root.popupNotifications.length ? root.popupNotifications[slotIdx] : null
-					screen: notifScope.modelData
-					visible: root.centerMode === "none" && !root.hoverPreviewActive && !root.screenLocked && notifObj !== null
-					WlrLayershell.exclusionMode: ExclusionMode.Ignore
+					property bool showSlot: root.centerMode === "none" && !root.hoverPreviewActive && !root.screenLocked && notifObj !== null
+					property string lastSum: "Notification"; property string lastBody: ""
+					onNotifObjChanged: { if (notifObj) { lastSum = notifObj.summary || "Notification"; lastBody = notifObj.body || "" } }
+					visible: notifTrans.activeKey !== ""
 					WlrLayershell.layer: WlrLayer.Overlay
 					WlrLayershell.namespace: "swaync-notification-window"
-					anchors { top: true }
-					color: "transparent"
 					margins.top: 56 + slotIdx * 78 - popPad
 					implicitWidth: 360 + popPad * 2
 					implicitHeight: 68 + popPad * 2
 					QsShadow { target: popCard; targetRadius: popCard.radius }
-					Rectangle {
+					QsPill {
 						id: popCard; anchors { fill: parent; margins: nsWin.popPad }
-						radius: 16; color: root.withAlpha(root.bg, root.panelAlpha); border.width: 2; border.color: root.color4; clip: true
-						ColumnLayout {
-							anchors.fill: parent; anchors.margins: 12; spacing: 3
-							QsText { text: (nsWin.notifObj && nsWin.notifObj.summary) ? nsWin.notifObj.summary : "Notification"; color: root.color4; font.pixelSize: 13; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
-							QsText { text: (nsWin.notifObj && nsWin.notifObj.body) ? nsWin.notifObj.body : ""; font.pixelSize: 11; elide: Text.ElideRight; Layout.fillWidth: true }
+						radius: 16; border.width: 2
+						opacity: notifTrans.isClosingToEmpty ? notifTrans.viewOpacity : 1.0
+						QsViewTransition {
+							id: notifTrans; anchors.fill: parent
+							emptyKey: ""; targetKey: nsWin.showSlot ? "open" : ""
+							instant: root.screenLocked || root.centerMode !== "none" || root.hoverPreviewActive
+							slideY: -8; scaleFrom: 0.96
+							ColumnLayout {
+								anchors.fill: parent; anchors.margins: 12; spacing: 3
+								QsText { text: (nsWin.notifObj && nsWin.notifObj.summary) ? nsWin.notifObj.summary : nsWin.lastSum; color: root.color4; font.pixelSize: 13; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
+								QsText { text: (nsWin.notifObj && nsWin.notifObj.body) ? nsWin.notifObj.body : nsWin.lastBody; font.pixelSize: 11; elide: Text.ElideRight; Layout.fillWidth: true }
+							}
 						}
 						MouseArea {
 							anchors.fill: parent
@@ -3123,7 +3093,7 @@ ShellRoot {
 						Item {
 							id: carouselBox; Layout.alignment: Qt.AlignHCenter; implicitWidth: root.usersList.length > 1 ? 380 : 200; implicitHeight: 32; clip: true
 							property real dragOffset: 0; property real pressStartX: 0; property bool isDragging: false
-							NumberAnimation { id: snapAnim; target: carouselBox; property: "dragOffset"; to: 0; duration: root.animActive ? 160 : 0; easing.type: Easing.OutQuad }
+							NumberAnimation { id: snapAnim; target: carouselBox; property: "dragOffset"; to: 0; duration: Math.round(root.animMs * 0.75); easing.type: root.cfgIslandEasing }
 							Repeater {
 								model: root.usersList.length > 1 ? [-1, 0, 1] : [0]
 								Item {
@@ -3134,10 +3104,10 @@ ShellRoot {
 									property bool willDisconnect: !root.isInitialLogin && root.isSwitchingUser && uName === root.currentSessionUser
 									width: 120; height: 32; x: (carouselBox.width / 2 - width / 2) + (modelData * 126) + carouselBox.dragOffset
 									scale: isCenter ? 1.0 : 0.82; opacity: isCenter ? 1.0 : (willDisconnect ? 0.92 : 0.45)
-									Behavior on x { enabled: !carouselBox.isDragging; NumberAnimation { duration: root.animActive ? 160 : 0; easing.type: Easing.OutQuad } }
-									Behavior on scale { NumberAnimation { duration: root.animActive ? 160 : 0; easing.type: Easing.OutQuad } }
-									Behavior on opacity { NumberAnimation { duration: root.animActive ? 160 : 0 } }
-									QsText { anchors.centerIn: parent; text: parent.uName.toUpperCase(); color: parent.willDisconnect ? root.color1 : (parent.isCenter ? root.fg : root.withAlpha(root.fg, 0.8)); font.pixelSize: parent.isCenter ? 16 : 13; font.bold: parent.isCenter || parent.willDisconnect; font.letterSpacing: 3; Behavior on color { ColorAnimation { duration: root.animActive ? 140 : 0 } } }
+									Behavior on x { enabled: !carouselBox.isDragging; NumberAnimation { duration: Math.round(root.animMs * 0.75); easing.type: root.cfgIslandEasing } }
+									Behavior on scale { NumberAnimation { duration: Math.round(root.animMs * 0.75); easing.type: root.cfgIslandEasing } }
+									Behavior on opacity { NumberAnimation { duration: Math.round(root.animMs * 0.75) } }
+									QsText { anchors.centerIn: parent; text: parent.uName.toUpperCase(); color: parent.willDisconnect ? root.color1 : (parent.isCenter ? root.fg : root.withAlpha(root.fg, 0.8)); font.pixelSize: parent.isCenter ? 16 : 13; font.bold: parent.isCenter || parent.willDisconnect; font.letterSpacing: 3; Behavior on color { ColorAnimation { duration: root.hoverMs } } }
 								}
 							}
 							MouseArea {
@@ -3151,7 +3121,7 @@ ShellRoot {
 						Item {
 							Layout.alignment: Qt.AlignHCenter; Layout.topMargin: 8; implicitWidth: 230; implicitHeight: 34
 							opacity: (root.lockPromptActive || pwLockInput.text.length > 0 || root.authError || root.authBusy) ? 1.0 : 0.0
-							Behavior on opacity { NumberAnimation { duration: root.animActive ? 150 : 0; easing.type: Easing.OutQuad } }
+							Behavior on opacity { NumberAnimation { duration: root.hoverMs; easing.type: Easing.OutCubic } }
 							TextInput {
 								id: pwLockInput; anchors { fill: parent; bottomMargin: 6 } verticalAlignment: TextInput.AlignVCenter; horizontalAlignment: TextInput.AlignHCenter
 								echoMode: TextInput.Password; passwordCharacter: "•"; color: root.fg; font.family: "JetBrainsMono Nerd Font"; font.pixelSize: 18; font.letterSpacing: 6
@@ -3164,9 +3134,9 @@ ShellRoot {
 							QsText {
 								id: errStatusTxt; anchors { centerIn: parent; verticalCenterOffset: -3 } visible: pwLockInput.text.length === 0 && (root.authError || root.authBusy)
 								text: root.authBusy ? "VERIFYING..." : "WRONG PASSWORD"; color: root.authBusy ? root.color4 : "#ff3b5c"; font.pixelSize: 11; font.bold: true; font.letterSpacing: 3
-								SequentialAnimation on opacity { running: root.authError && pwLockInput.text.length === 0; loops: Animation.Infinite; NumberAnimation { from: 1.0; to: 0.15; duration: 280; easing.type: Easing.InOutQuad } NumberAnimation { from: 0.15; to: 1.0; duration: 280; easing.type: Easing.InOutQuad } onRunningChanged: { if (!running) errStatusTxt.opacity = 1.0 } }
+								SequentialAnimation on opacity { running: root.authError && pwLockInput.text.length === 0; loops: Animation.Infinite; NumberAnimation { from: 1.0; to: 0.15; duration: root.animActive ? 280 : 0; easing.type: Easing.InOutQuad } NumberAnimation { from: 0.15; to: 1.0; duration: root.animActive ? 280 : 0; easing.type: Easing.InOutQuad } onRunningChanged: { if (!running) errStatusTxt.opacity = 1.0 } }
 							}
-							Rectangle { anchors { left: parent.left; right: parent.right; bottom: parent.bottom } height: 1.5; color: root.authError ? "#ff3b5c" : ((pwLockInput.text.length > 0 || root.authBusy) ? root.color4 : root.withAlpha(root.fg, 0.6)); Behavior on color { ColorAnimation { duration: root.animActive ? 150 : 0 } } }
+							Rectangle { anchors { left: parent.left; right: parent.right; bottom: parent.bottom } height: 1.5; color: root.authError ? "#ff3b5c" : ((pwLockInput.text.length > 0 || root.authBusy) ? root.color4 : root.withAlpha(root.fg, 0.6)); Behavior on color { ColorAnimation { duration: root.hoverMs } } }
 						}
 						QsText { Layout.alignment: Qt.AlignHCenter; Layout.topMargin: 4; visible: !root.isInitialLogin && root.isSwitchingUser; text: "⚠ LOGGING IN AS " + root.selectedUser.toUpperCase() + " WILL DISCONNECT " + root.currentSessionUser.toUpperCase(); color: root.color1; font.pixelSize: 10; font.bold: true; font.letterSpacing: 1.5 }
 					}
