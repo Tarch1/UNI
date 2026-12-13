@@ -143,6 +143,35 @@ window-rule {
 }
 
 window-rule {
+	match app-id="^(xdg-desktop-portal-lxqt|xdg-desktop-portal-gtk)$"
+	open-floating true
+	default-column-width { fixed 900; }
+	default-window-height { fixed 620; }
+}
+
+window-rule {
+	match app-id="^(lxqt-archiver|qt6ct|org\\.pulseaudio\\.pavucontrol)$"
+	open-floating true
+}
+
+window-rule {
+	match app-id="^steam$"
+	exclude title="^Steam$"
+	open-floating true
+}
+
+window-rule {
+	match app-id="^firefox$" title="^(Picture-in-Picture|About Mozilla Firefox|Library)$"
+	open-floating true
+}
+
+window-rule {
+	match title="(?i)(preferences|preferenze|settings|impostazioni|properties|propriet|find files|search files|copy files|move files|delete files|create new|rename|confirm|compress|extract|about|connect to server|execute file|choose an application|open file|save file|save as|session manager|warning|error)"
+	exclude app-id="^(firefox|kitty)$"
+	open-floating true
+}
+
+window-rule {
 	match app-id="^floating-calc$"
 	open-floating true
 	default-column-width { fixed 520; }
