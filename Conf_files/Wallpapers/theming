@@ -415,6 +415,20 @@ sync_wallust_toml() {
 	fi
 }
 
+sync_featherpad_theme() {
+	local fp_conf="$HOME/.config/featherpad/fp.conf" dark_fp="true"
+	[[ "${1:-night}" == "day" ]] && dark_fp="false"
+	[[ -f "$fp_conf" ]] || return 0
+	grep -qx "darkColorScheme=$dark_fp" "$fp_conf" 2>/dev/null && return 0
+	if grep -q '^darkColorScheme=' "$fp_conf"; then
+		sed -i "s|^darkColorScheme=.*|darkColorScheme=$dark_fp|" "$fp_conf"
+	elif grep -q '^\[text\]' "$fp_conf"; then
+		sed -i "/^\[text\]/a darkColorScheme=$dark_fp" "$fp_conf"
+	else
+		printf '\n[text]\ndarkColorScheme=%s\n' "$dark_fp" >> "$fp_conf"
+	fi
+}
+
 calibrate_and_apply_colors() {
 	local theme="$1" wall="$2" mode="$3" bl="$4" an="$5" fr="$6" wframe="${7:-}" whash="${8:-}"
 	mkdir -p "$QT6_DIR" "$QT6_QSS_DIR" "$QS_DIR"
@@ -576,8 +590,8 @@ calibrate_and_apply_colors() {
 			-e "s|inactive-color \"#[0-9a-fA-F]*\"|inactive-color \"$n_c0\"|g" "$HOME/.config/niri/config.kdl"
 	fi
 
-	local icon_thm="Papirus-Dark" dark_fp="true" qt_conf="$HOME/.config/qt6ct/qt6ct.conf"
-	[[ "$theme" == "day" ]] && { icon_thm="Papirus-Light"; dark_fp="false"; }
+	local icon_thm="Papirus-Dark" qt_conf="$HOME/.config/qt6ct/qt6ct.conf"
+	[[ "$theme" == "day" ]] && icon_thm="Papirus-Light"
 	if [[ -f "$qt_conf" ]]; then
 		sed -i "s|^icon_theme=.*|icon_theme=$icon_thm|" "$qt_conf"
 		if grep -q '^stylesheets=' "$qt_conf"; then
@@ -589,9 +603,7 @@ calibrate_and_apply_colors() {
 		fi
 	fi
 	[[ -f "$HOME/.config/pcmanfm-qt/default/settings.conf" ]] && sed -i "s|^IconThemeName=.*|IconThemeName=$icon_thm|" "$HOME/.config/pcmanfm-qt/default/settings.conf"
-	if [[ -f "$HOME/.config/featherpad/fp.conf" ]]; then
-		sed -i "s|^darkColorScheme=.*|darkColorScheme=$dark_fp|" "$HOME/.config/featherpad/fp.conf"
-	fi
+	sync_featherpad_theme "$theme"
 }
 
 # === ENTRYPOINT: ONE-SHOT INIT OR AUTO-DETACH DAEMON ===
@@ -712,6 +724,9 @@ while true; do
 		[[ "$CURRENT_THEME" != "day" || -n "$FORCED_MODE" || "$FORCE_ROTATE" -eq 1 ]] && apply_theme "day" "$DAY_DIR" "$DAY_ANIM_DIR"
 	else
 		[[ "$CURRENT_THEME" != "night" || -n "$FORCED_MODE" || "$FORCE_ROTATE" -eq 1 ]] && apply_theme "night" "$NIGHT_DIR" "$NIGHT_ANIM_DIR"
+	fi
+	if [[ -n "$CURRENT_THEME" ]] && ! pgrep -u "$UID" -x featherpad >/dev/null 2>&1; then
+		sync_featherpad_theme "$CURRENT_THEME"
 	fi
 	sleep "$CHECK_INTERVAL" &
 	wait $!
