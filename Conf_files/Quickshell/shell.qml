@@ -1385,6 +1385,7 @@ ShellRoot {
 					if (root.canHibernate && !root.pwrLoaded) {
 						let copy = { "bat": Object.assign({}, root.pwrCfg.bat), "ac": Object.assign({}, root.pwrCfg.ac) }
 						copy.bat.sleepAction = "suspend-then-hibernate"; copy.bat.lid = "suspend-then-hibernate"
+						copy.ac.sleepAction = "suspend-then-hibernate"; copy.ac.lid = "suspend-then-hibernate"
 						root.pwrCfg = copy
 					}
 				}
