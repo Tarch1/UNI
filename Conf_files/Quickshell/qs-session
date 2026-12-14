@@ -225,7 +225,7 @@ elif [[ "${1:-}" == "--suspend" ]]; then
 		fi
 	fi
 	sleep 0.3
-	if { [[ -f /etc/elogind/sleep.conf.d/10-installer-hibernate.conf ]] || [[ -f /etc/systemd/sleep.conf.d/10-installer-hibernate.conf ]]; } && grep -qi discharging /sys/class/power_supply/BAT*/status 2>/dev/null; then
+	if [[ -f /etc/elogind/sleep.conf.d/10-installer-hibernate.conf ]] || [[ -f /etc/systemd/sleep.conf.d/10-installer-hibernate.conf ]]; then
 		loginctl suspend-then-hibernate 2>/dev/null || loginctl suspend 2>/dev/null || sudo -n zzz 2>/dev/null || zzz
 	else
 		loginctl suspend 2>/dev/null || sudo -n zzz 2>/dev/null || zzz
