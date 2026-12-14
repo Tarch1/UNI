@@ -641,7 +641,7 @@ ServiceSetup () {
 		local lid_bat="suspend"
 		if [[ "${HIB:-0}" -eq 1 && "${HIB_DELAY:-0}" -gt 0 ]]; then lid_bat="suspend-then-hibernate" ; fi
 		mkdir -p "${logind_dir}/logind.conf.d"
-		printf '[Login]\nHandleLidSwitch=%s\nHandleLidSwitchExternalPower=suspend\nHandleLidSwitchDocked=ignore\n' "$lid_bat" > "${logind_dir}/logind.conf.d/10-installer-lid.conf"
+		printf '[Login]\nHandleLidSwitch=%s\nHandleLidSwitchExternalPower=%s\nHandleLidSwitchDocked=ignore\n' "$lid_bat" "$lid_bat" > "${logind_dir}/logind.conf.d/10-installer-lid.conf"
 	fi
 
 	if [[ "${ZRAM:-0}" -eq 1 && "${ZRAM_DIM:-0}" -gt 0 ]]; then
@@ -1010,11 +1010,7 @@ UserSetup () {
 		if [[ -f "${SCRIPT_DIR}/Conf_files/Hyprlock/hypridle.conf" ]]; then
 			cp "${SCRIPT_DIR}/Conf_files/Hyprlock/hypridle.conf" "$ucfg/hypr/"
 			if [[ "${HIB:-0}" -eq 1 && "${HIB_DELAY:-0}" -gt 0 ]]; then
-				local idle_sleep_cmd="loginctl suspend-then-hibernate"
-				if [[ "$IS_LAPTOP" -eq 1 ]]; then
-					idle_sleep_cmd='grep -qi discharging /sys/class/power_supply/BAT*/status 2>/dev/null \&\& loginctl suspend-then-hibernate || loginctl suspend'
-				fi
-				sed -i -E "s#(on-timeout[[:space:]]*=[[:space:]]*)(loginctl|systemctl)[[:space:]]+suspend([[:space:]]*)\$#\1${idle_sleep_cmd}\3#" "$ucfg/hypr/hypridle.conf"
+				sed -i -E "s#(on-timeout[[:space:]]*=[[:space:]]*)(loginctl|systemctl)[[:space:]]+suspend([[:space:]]*)\$#\1loginctl suspend-then-hibernate\3#" "$ucfg/hypr/hypridle.conf"
 			fi
 		fi
 
@@ -1060,7 +1056,7 @@ UserSetup () {
 			if [[ ! -f "$ucfg/quickshell/power.json" ]]; then
 				local def_bat_act="suspend"
 				if [[ "${HIB:-0}" -eq 1 && "${HIB_DELAY:-0}" -gt 0 ]]; then def_bat_act="suspend-then-hibernate" ; fi
-				printf '{\n\t"bat": { "profile": "quiet", "screenOffMin": 5, "sleepAction": "%s", "sleepMin": 10, "lid": "%s" },\n\t"ac": { "profile": "balanced", "screenOffMin": 10, "sleepAction": "suspend", "sleepMin": 30, "lid": "suspend" }\n}\n' "$def_bat_act" "$def_bat_act" > "$ucfg/quickshell/power.json"
+				printf '{\n\t"bat": { "profile": "quiet", "screenOffMin": 5, "sleepAction": "%s", "sleepMin": 10, "lid": "%s" },\n\t"ac": { "profile": "balanced", "screenOffMin": 10, "sleepAction": "%s", "sleepMin": 30, "lid": "%s" }\n}\n' "$def_bat_act" "$def_bat_act" "$def_bat_act" "$def_bat_act" > "$ucfg/quickshell/power.json"
 			fi
 			if CR python3 -c "import onnxruntime, numpy, PIL" &>/dev/null; then
 				echo "Downloading MobileSAM silhouette models (~44 MB)..."
